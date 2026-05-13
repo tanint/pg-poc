@@ -23,6 +23,7 @@ type Charge struct {
 // ChargeParams holds parameters for creating a charge.
 type ChargeParams struct {
 	Customer             string
+	Card                 string // Token ID (for CIT with new card)
 	Amount               string
 	Currency             string
 	Capture              bool
@@ -35,11 +36,16 @@ type ChargeParams struct {
 // CreateCharge creates a new charge.
 func (c *Client) CreateCharge(ctx context.Context, p ChargeParams) (*Charge, error) {
 	params := url.Values{
-		"customer":              {p.Customer},
 		"amount":                {p.Amount},
 		"currency":              {p.Currency},
 		"capture":               {boolStr(p.Capture)},
 		"transaction_indicator": {p.TransactionIndicator},
+	}
+	if p.Customer != "" {
+		params.Set("customer", p.Customer)
+	}
+	if p.Card != "" {
+		params.Set("card", p.Card)
 	}
 	if p.ReturnURI != "" {
 		params.Set("return_uri", p.ReturnURI)

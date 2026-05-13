@@ -6,6 +6,20 @@
     <title>Omise POC - Checkout</title>
     <link rel="stylesheet" href="/static/shared.css">
     <script src="https://cdn.omise.co/omise.js"></script>
+    <style>
+        .payment-method { margin-bottom: 20px; }
+        .method-tabs { display: flex; gap: 0; margin-bottom: 15px; }
+        .method-tabs button { padding: 10px 20px; border: 1px solid #ccc; background: #f8f9fa; cursor: pointer; font-size: 14px; }
+        .method-tabs button:first-child { border-radius: 4px 0 0 4px; }
+        .method-tabs button:last-child { border-radius: 0 4px 4px 0; }
+        .method-tabs button.active { background: #0066cc; color: white; border-color: #0066cc; }
+        .method-panel { display: none; }
+        .method-panel.active { display: block; }
+        .saved-card-item { padding: 10px 12px; border: 1px solid #ddd; border-radius: 4px; margin-bottom: 6px; cursor: pointer; display: flex; align-items: center; gap: 10px; }
+        .saved-card-item:hover { border-color: #0066cc; background: #f0f7ff; }
+        .saved-card-item.selected { border-color: #0066cc; background: #e8f4fd; }
+        .saved-card-item input[type="radio"] { margin: 0; }
+    </style>
 </head>
 <body>
     <nav id="nav" class="nav"></nav>
@@ -13,33 +27,50 @@
 
     <h1>① Checkout (CIT Charge with 3DS)</h1>
 
-    <form id="checkout-form">
-        <div class="form-group">
-            <label for="amount">Amount (THB)</label>
-            <input type="number" id="amount" step="0.01" min="20" value="1500.00" required>
+    <div class="form-group">
+        <label for="amount">Amount (THB)</label>
+        <input type="number" id="amount" step="0.01" min="20" value="1500.00" required>
+    </div>
+
+    <div class="payment-method">
+        <div class="method-tabs">
+            <button id="tab-new" class="active" onclick="switchTab('new')">New Card</button>
+            <button id="tab-saved" onclick="switchTab('saved')">Saved Card</button>
         </div>
-        <div class="form-group">
-            <label for="card-number">Card Number</label>
-            <input type="text" id="card-number" placeholder="4242 4242 4242 4242" maxlength="19" required>
+
+        <!-- New Card Panel -->
+        <div id="panel-new" class="method-panel active">
+            <form id="new-card-form">
+                <div class="form-group">
+                    <label for="card-number">Card Number</label>
+                    <input type="text" id="card-number" placeholder="4242 4242 4242 4242" maxlength="19" required>
+                </div>
+                <div class="form-group">
+                    <label for="card-name">Name on Card</label>
+                    <input type="text" id="card-name" value="TEST USER" required>
+                </div>
+                <div class="form-group">
+                    <label for="exp-month">Expiry Month</label>
+                    <input type="number" id="exp-month" min="1" max="12" value="12" required>
+                </div>
+                <div class="form-group">
+                    <label for="exp-year">Expiry Year</label>
+                    <input type="number" id="exp-year" min="2025" max="2035" value="2028" required>
+                </div>
+                <div class="form-group">
+                    <label for="security-code">CVV</label>
+                    <input type="text" id="security-code" maxlength="4" value="123" required>
+                </div>
+                <button type="submit" class="btn btn-primary" id="pay-new-btn">Pay with New Card (3DS)</button>
+            </form>
         </div>
-        <div class="form-group">
-            <label for="card-name">Name on Card</label>
-            <input type="text" id="card-name" placeholder="JOHN DOE" value="TEST USER" required>
+
+        <!-- Saved Card Panel -->
+        <div id="panel-saved" class="method-panel">
+            <div id="saved-cards-list"><p>Loading saved cards...</p></div>
+            <button class="btn btn-primary" id="pay-saved-btn" disabled onclick="payWithSavedCard()">Pay with Selected Card (3DS)</button>
         </div>
-        <div class="form-group">
-            <label for="exp-month">Expiry Month</label>
-            <input type="number" id="exp-month" min="1" max="12" placeholder="12" value="12" required>
-        </div>
-        <div class="form-group">
-            <label for="exp-year">Expiry Year</label>
-            <input type="number" id="exp-year" min="2025" max="2035" placeholder="2028" value="2028" required>
-        </div>
-        <div class="form-group">
-            <label for="security-code">CVV</label>
-            <input type="text" id="security-code" placeholder="123" maxlength="4" value="123" required>
-        </div>
-        <button type="submit" class="btn btn-primary" id="pay-btn">Pay with 3D Secure</button>
-    </form>
+    </div>
 
     <div id="status" class="status info" style="display:none;"></div>
     <div id="next" class="next-step" style="display:none;"></div>
@@ -65,18 +96,56 @@
         renderNav('checkout');
 
         let publicKey = '';
+        let selectedCardId = '';
+
         async function init() {
             const resp = await fetch('/api/config');
             const cfg = await resp.json();
             publicKey = cfg.public_key;
             Omise.setPublicKey(publicKey);
+            loadSavedCards();
         }
         init();
 
-        const form = document.getElementById('checkout-form');
+        function switchTab(tab) {
+            document.getElementById('tab-new').classList.toggle('active', tab === 'new');
+            document.getElementById('tab-saved').classList.toggle('active', tab === 'saved');
+            document.getElementById('panel-new').classList.toggle('active', tab === 'new');
+            document.getElementById('panel-saved').classList.toggle('active', tab === 'saved');
+        }
+
+        async function loadSavedCards() {
+            const list = document.getElementById('saved-cards-list');
+            try {
+                const resp = await fetch('/api/cards');
+                const data = await resp.json();
+                if (data.error || !data.cards || data.cards.length === 0) {
+                    list.innerHTML = '<p style="color:#666">No saved cards. Use "New Card" tab or <a href="/cards">add cards</a> first.</p>';
+                    return;
+                }
+                let html = '';
+                for (const card of data.cards) {
+                    html += `
+                        <label class="saved-card-item" onclick="selectCard('${card.id}')">
+                            <input type="radio" name="saved-card" value="${card.id}">
+                            <span><strong>${card.brand}</strong> •••• ${card.last_digits}</span>
+                            <span style="color:#666;font-size:12px">${card.expiration_month}/${card.expiration_year}</span>
+                            ${card.is_default ? '<span class="card-badge">Default</span>' : ''}
+                        </label>`;
+                }
+                list.innerHTML = html;
+            } catch (err) {
+                list.innerHTML = `<p style="color:red">Error: ${err.message}</p>`;
+            }
+        }
+
+        function selectCard(cardId) {
+            selectedCardId = cardId;
+            document.getElementById('pay-saved-btn').disabled = false;
+        }
+
         const statusDiv = document.getElementById('status');
         const nextDiv = document.getElementById('next');
-        const payBtn = document.getElementById('pay-btn');
 
         function showStatus(msg, type) {
             statusDiv.style.display = 'block';
@@ -84,77 +153,99 @@
             statusDiv.innerHTML = msg;
         }
 
-        form.addEventListener('submit', async (e) => {
+        function handleChargeResponse(charge) {
+            if (charge.error) {
+                showStatus(`Charge error: ${charge.error}`, 'error');
+                return false;
+            }
+            if (charge.status === 'failed') {
+                showStatus(
+                    `<strong>Charge failed</strong><br>` +
+                    `ID: <code>${charge.charge_id}</code><br>` +
+                    `Failure: <code>${charge.failure_code}</code> — ${charge.failure_message}`, 'error');
+                return false;
+            }
+            if (charge.authorize_uri) {
+                sessionStorage.setItem('charge_id', charge.charge_id);
+                showStatus(
+                    `<strong>3DS Required</strong><br>` +
+                    `ID: <code>${charge.charge_id}</code><br>` +
+                    `Redirecting to 3DS in 1s...`, 'info');
+                setTimeout(() => { window.location.href = charge.authorize_uri; }, 1000);
+                return true;
+            }
+            showStatus(
+                `<strong>Charge completed</strong><br>` +
+                `ID: <code>${charge.charge_id}</code><br>` +
+                `Status: ${charge.status}`, 'success');
+            nextDiv.style.display = 'block';
+            nextDiv.innerHTML = '→ Next: <a href="/cards">Manage Cards</a> or <a href="/mit">Try MIT Charge</a>';
+            return true;
+        }
+
+        // Pay with new card
+        document.getElementById('new-card-form').addEventListener('submit', async (e) => {
             e.preventDefault();
-            payBtn.disabled = true;
+            const btn = document.getElementById('pay-new-btn');
+            btn.disabled = true;
             nextDiv.style.display = 'none';
             showStatus('Creating token...', 'info');
 
-            const cardNumber = document.getElementById('card-number').value.replace(/\s/g, '');
-            const name = document.getElementById('card-name').value;
-            const expMonth = parseInt(document.getElementById('exp-month').value);
-            const expYear = parseInt(document.getElementById('exp-year').value);
-            const securityCode = document.getElementById('security-code').value;
             const amount = Math.round(parseFloat(document.getElementById('amount').value) * 100);
 
             Omise.createToken('card', {
-                name, number: cardNumber,
-                expiration_month: expMonth, expiration_year: expYear,
-                security_code: securityCode,
+                name: document.getElementById('card-name').value,
+                number: document.getElementById('card-number').value.replace(/\s/g, ''),
+                expiration_month: parseInt(document.getElementById('exp-month').value),
+                expiration_year: parseInt(document.getElementById('exp-year').value),
+                security_code: document.getElementById('security-code').value,
             }, async (statusCode, response) => {
                 if (statusCode !== 200 || response.object === 'error') {
                     showStatus(`Token error: ${response.message || 'Unknown error'}`, 'error');
-                    payBtn.disabled = false;
+                    btn.disabled = false;
                     return;
                 }
 
                 showStatus(`Token: <code>${response.id}</code> — Creating charge...`, 'info');
 
                 try {
-                    const chargeResp = await fetch('/api/charge', {
+                    const resp = await fetch('/api/charge', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
                         body: `token=${response.id}&amount=${amount}`,
                     });
-                    const charge = await chargeResp.json();
-
-                    if (charge.error) {
-                        showStatus(`Charge error: ${charge.error}`, 'error');
-                        payBtn.disabled = false;
-                        return;
-                    }
-
-                    if (charge.status === 'failed') {
-                        showStatus(
-                            `<strong>Charge failed</strong><br>` +
-                            `ID: <code>${charge.charge_id}</code><br>` +
-                            `Failure: <code>${charge.failure_code}</code> — ${charge.failure_message}`, 'error');
-                        payBtn.disabled = false;
-                        return;
-                    }
-
-                    if (charge.authorize_uri) {
-                        sessionStorage.setItem('charge_id', charge.charge_id);
-                        showStatus(
-                            `<strong>3DS Required</strong><br>` +
-                            `ID: <code>${charge.charge_id}</code><br>` +
-                            `Redirecting to 3DS in 1s...`, 'info');
-                        setTimeout(() => { window.location.href = charge.authorize_uri; }, 1000);
-                    } else {
-                        showStatus(
-                            `<strong>Charge completed</strong><br>` +
-                            `ID: <code>${charge.charge_id}</code><br>` +
-                            `Status: ${charge.status}`, 'success');
-                        nextDiv.style.display = 'block';
-                        nextDiv.innerHTML = '→ Next: <a href="/cards">Manage Cards</a> or <a href="/mit">Try MIT Charge</a>';
-                        payBtn.disabled = false;
-                    }
+                    const charge = await resp.json();
+                    handleChargeResponse(charge);
                 } catch (err) {
                     showStatus(`Network error: ${err.message}`, 'error');
-                    payBtn.disabled = false;
                 }
+                btn.disabled = false;
             });
         });
+
+        // Pay with saved card
+        async function payWithSavedCard() {
+            if (!selectedCardId) return;
+            const btn = document.getElementById('pay-saved-btn');
+            btn.disabled = true;
+            nextDiv.style.display = 'none';
+
+            const amount = Math.round(parseFloat(document.getElementById('amount').value) * 100);
+            showStatus('Creating charge with saved card...', 'info');
+
+            try {
+                const resp = await fetch('/api/charge', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                    body: `card_id=${selectedCardId}&amount=${amount}`,
+                });
+                const charge = await resp.json();
+                handleChargeResponse(charge);
+            } catch (err) {
+                showStatus(`Network error: ${err.message}`, 'error');
+            }
+            btn.disabled = false;
+        }
     </script>
 </body>
 </html>

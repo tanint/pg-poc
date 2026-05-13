@@ -52,22 +52,40 @@ func NewChargeService(cfg config.Config, client *omise.Client, st *store.Store) 
 }
 
 // CreateCITCharge orchestrates: create/reuse customer → attach card → create CIT charge.
-func (s *ChargeService) CreateCITCharge(ctx context.Context, token, amount string) (*ChargeResult, error) {
-	customerID, err := s.ensureCustomerWithCard(ctx, token)
-	if err != nil {
-		return nil, err
+// Either token (new card) or cardID (existing saved card) must be provided.
+func (s *ChargeService) CreateCITCharge(ctx context.Context, token, cardID, amount string) (*ChargeResult, error) {
+	var customerID string
+	var err error
+
+	if token != "" {
+		// New card flow: ensure customer exists and attach the card
+		customerID, err = s.ensureCustomerWithCard(ctx, token)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		// Saved card flow: customer must already exist
+		customerID = s.store.GetCustomerID()
+		if customerID == "" {
+			return nil, fmt.Errorf("no customer found — cannot charge saved card")
+		}
 	}
 
-	log.Printf("Creating CIT charge: amount=%s, customer=%s", amount, customerID)
+	log.Printf("Creating CIT charge: amount=%s, customer=%s, card=%s", amount, customerID, cardID)
 
-	charge, err := s.omise.CreateCharge(ctx, omise.ChargeParams{
+	params := omise.ChargeParams{
 		Customer:             customerID,
 		Amount:               amount,
 		Currency:             "THB",
 		Capture:              true,
 		ReturnURI:            s.cfg.BaseURL + "/result",
 		TransactionIndicator: "CIT",
-	})
+	}
+	if cardID != "" {
+		params.Card = cardID
+	}
+
+	charge, err := s.omise.CreateCharge(ctx, params)
 	if err != nil {
 		return nil, fmt.Errorf("create charge failed: %w", err)
 	}
@@ -127,6 +145,7 @@ func (s *ChargeService) ensureCustomerWithCard(ctx context.Context, token string
 	customerID := s.store.GetCustomerID()
 
 	if customerID == "" {
+		// First time: create customer with card attached
 		log.Println("Creating new Omise customer...")
 		cust, err := s.omise.CreateCustomer(ctx, token)
 		if err != nil {
@@ -138,6 +157,7 @@ func (s *ChargeService) ensureCustomerWithCard(ctx context.Context, token string
 		}
 		log.Printf("Customer created: %s", customerID)
 	} else {
+		// Customer exists: attach token so the charge can use it
 		log.Printf("Attaching card to existing customer %s...", customerID)
 		if _, err := s.omise.AttachCard(ctx, customerID, token); err != nil {
 			return "", fmt.Errorf("attach card failed: %w", err)

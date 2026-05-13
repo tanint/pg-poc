@@ -7,14 +7,19 @@ import (
 // handleCharge creates a customer (if needed) and a CIT charge.
 func (h *Handler) handleCharge(w http.ResponseWriter, r *http.Request) {
 	token := r.FormValue("token")
+	cardID := r.FormValue("card_id")
 	amount := r.FormValue("amount")
 
-	if token == "" || amount == "" {
-		writeError(w, http.StatusBadRequest, "token and amount are required")
+	if amount == "" {
+		writeError(w, http.StatusBadRequest, "amount is required")
+		return
+	}
+	if token == "" && cardID == "" {
+		writeError(w, http.StatusBadRequest, "token or card_id is required")
 		return
 	}
 
-	result, err := h.Services.Charge.CreateCITCharge(r.Context(), token, amount)
+	result, err := h.Services.Charge.CreateCITCharge(r.Context(), token, cardID, amount)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
