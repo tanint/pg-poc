@@ -11,18 +11,18 @@ const stateFile = "state.json"
 
 // Charge represents a stored charge record.
 type Charge struct {
-	ID          string    `json:"id"`
-	Amount      int       `json:"amount"`
-	Type        string    `json:"type"` // "CIT" or "MIT"
-	Status      string    `json:"status"`
-	CreatedAt   time.Time `json:"created_at"`
-	RawResponse any       `json:"raw_response,omitempty"`
+	ID        string    `json:"id"`
+	Amount    int       `json:"amount"`
+	Type      string    `json:"type"` // "CIT" or "MIT"
+	Status    string    `json:"status"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // State holds persisted POC state.
 type State struct {
-	CustomerID string   `json:"customer_id"`
-	Charges    []Charge `json:"charges"`
+	CustomerID    string   `json:"customer_id"`
+	FirstChargeID string   `json:"first_charge_id"`
+	Charges       []Charge `json:"charges"`
 }
 
 // Store manages state persistence.
@@ -71,16 +71,22 @@ func (s *Store) GetCharges() []Charge {
 	return charges
 }
 
-// FirstCITChargeID returns the ID of the first successful CIT charge, or empty string.
+// FirstCITChargeID returns the stored first CIT charge ID.
 func (s *Store) FirstCITChargeID() string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	for _, c := range s.state.Charges {
-		if c.Type == "CIT" && c.Status == "successful" {
-			return c.ID
-		}
+	return s.state.FirstChargeID
+}
+
+// SetFirstCITChargeID stores the first CIT charge ID (only sets if not already set).
+func (s *Store) SetFirstCITChargeID(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state.FirstChargeID != "" {
+		return nil // Already set, don't overwrite
 	}
-	return ""
+	s.state.FirstChargeID = id
+	return s.save()
 }
 
 // UpdateChargeStatus updates the status of a charge by ID.

@@ -13,9 +13,26 @@ type Customer struct {
 	Description string `json:"description"`
 }
 
-// CreateCustomer creates a new customer with a card token attached.
-func (c *Client) CreateCustomer(ctx context.Context, cardToken string) (*Customer, error) {
-	params := url.Values{"card": {cardToken}}
+// CreateCustomerParams holds parameters for creating a customer.
+type CreateCustomerParams struct {
+	Email       string
+	Description string
+	Card        string // Token ID to attach
+}
+
+// CreateCustomer creates a new customer.
+func (c *Client) CreateCustomer(ctx context.Context, p CreateCustomerParams) (*Customer, error) {
+	params := url.Values{}
+	if p.Card != "" {
+		params.Set("card", p.Card)
+	}
+	if p.Email != "" {
+		params.Set("email", p.Email)
+	}
+	if p.Description != "" {
+		params.Set("description", p.Description)
+	}
+
 	var cust Customer
 	if err := c.api(ctx, "POST", "/customers", params, &cust); err != nil {
 		return nil, err

@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"log"
+	"log/slog"
 	"net/http"
+	"os"
 
 	"omise-poc/config"
 	"omise-poc/handler"
@@ -14,7 +16,14 @@ import (
 
 func main() {
 	cfg := config.Load()
-	client := omise.NewClient(cfg)
+
+	// Initialize Omise client
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	client := omise.NewClient(omise.ClientConfig{
+		PublicKey: cfg.PublicKey,
+		SecretKey: cfg.SecretKey,
+		Logger:    logger,
+	})
 
 	// Verify connectivity
 	log.Println("Verifying Omise API connectivity...")

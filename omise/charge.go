@@ -17,35 +17,36 @@ type Charge struct {
 	Card           *Card   `json:"card"`
 	RefundedAmount float64 `json:"refunded_amount"`
 	Refundable     bool    `json:"refundable"`
-	Raw            any     `json:"-"` // Full raw response, not serialized by default
 }
 
 // ChargeParams holds parameters for creating a charge.
 type ChargeParams struct {
 	Customer             string
-	Card                 string // Token ID (for CIT with new card)
-	Amount               string
+	Card                 string // Card ID or Token ID
+	Amount               string // In smallest currency unit (satang for THB)
 	Currency             string
 	Capture              bool
 	ReturnURI            string
 	TransactionIndicator string // "CIT" or "MIT"
 	RecurringReason      string // "standing_order" or "subscription"
-	FirstCharge          string
+	FirstCharge          string // Charge ID of the first CIT (for MIT)
 }
 
 // CreateCharge creates a new charge.
 func (c *Client) CreateCharge(ctx context.Context, p ChargeParams) (*Charge, error) {
 	params := url.Values{
-		"amount":                {p.Amount},
-		"currency":              {p.Currency},
-		"capture":               {boolStr(p.Capture)},
-		"transaction_indicator": {p.TransactionIndicator},
+		"amount":   {p.Amount},
+		"currency": {p.Currency},
+		"capture":  {boolStr(p.Capture)},
 	}
 	if p.Customer != "" {
 		params.Set("customer", p.Customer)
 	}
 	if p.Card != "" {
 		params.Set("card", p.Card)
+	}
+	if p.TransactionIndicator != "" {
+		params.Set("transaction_indicator", p.TransactionIndicator)
 	}
 	if p.ReturnURI != "" {
 		params.Set("return_uri", p.ReturnURI)
@@ -58,7 +59,7 @@ func (c *Client) CreateCharge(ctx context.Context, p ChargeParams) (*Charge, err
 	}
 
 	var charge Charge
-	if err := c.apiWithRaw(ctx, "POST", "/charges", params, &charge); err != nil {
+	if err := c.api(ctx, "POST", "/charges", params, &charge); err != nil {
 		return nil, err
 	}
 	return &charge, nil
@@ -67,7 +68,7 @@ func (c *Client) CreateCharge(ctx context.Context, p ChargeParams) (*Charge, err
 // GetCharge fetches a charge by ID.
 func (c *Client) GetCharge(ctx context.Context, chargeID string) (*Charge, error) {
 	var charge Charge
-	if err := c.apiWithRaw(ctx, "GET", "/charges/"+chargeID, nil, &charge); err != nil {
+	if err := c.api(ctx, "GET", "/charges/"+chargeID, nil, &charge); err != nil {
 		return nil, err
 	}
 	return &charge, nil

@@ -8,7 +8,7 @@ type Account struct {
 	Email string `json:"email"`
 }
 
-// GetAccount verifies API connectivity.
+// GetAccount verifies API connectivity and returns account info.
 func (c *Client) GetAccount(ctx context.Context) (*Account, error) {
 	var acct Account
 	if err := c.api(ctx, "GET", "/account", nil, &acct); err != nil {

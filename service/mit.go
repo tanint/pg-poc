@@ -70,12 +70,11 @@ func (s *MITService) CreateMITCharge(ctx context.Context, amount string) (*MITRe
 	}
 
 	s.store.AddCharge(store.Charge{
-		ID:          charge.ID,
-		Amount:      int(charge.Amount),
-		Type:        "MIT",
-		Status:      charge.Status,
-		CreatedAt:   time.Now(),
-		RawResponse: charge.Raw,
+		ID:        charge.ID,
+		Amount:    int(charge.Amount),
+		Type:      "MIT",
+		Status:    charge.Status,
+		CreatedAt: time.Now(),
 	})
 
 	log.Printf("MIT charge created: %s (status=%s)", charge.ID, charge.Status)

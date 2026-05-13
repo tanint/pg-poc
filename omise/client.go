@@ -5,43 +5,78 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
-
-	"omise-poc/config"
 )
+
+const (
+	DefaultAPIBase    = "https://api.omise.co"
+	DefaultVaultBase  = "https://vault.omise.co"
+	DefaultAPIVersion = "2019-05-29"
+	DefaultTimeout    = 30 * time.Second
+)
+
+// ClientConfig holds configuration for the Omise client.
+type ClientConfig struct {
+	PublicKey string
+	SecretKey string
+	APIBase   string // Defaults to https://api.omise.co
+	VaultBase string // Defaults to https://vault.omise.co
+	Version   string // API version header. Defaults to 2019-05-29
+
+	HTTPClient *http.Client // Optional custom HTTP client
+	Logger     *slog.Logger // Optional structured logger (nil = no logging)
+}
 
 // Client handles HTTP communication with the Omise API.
 type Client struct {
-	cfg        config.Config
+	publicKey  string
+	secretKey  string
+	apiBase    string
+	vaultBase  string
+	version    string
 	httpClient *http.Client
+	logger     *slog.Logger
 }
 
-func NewClient(cfg config.Config) *Client {
-	return &Client{
-		cfg: cfg,
-		httpClient: &http.Client{
-			Timeout: 30 * time.Second,
-		},
+// NewClient creates a new Omise API client.
+func NewClient(cfg ClientConfig) *Client {
+	c := &Client{
+		publicKey:  cfg.PublicKey,
+		secretKey:  cfg.SecretKey,
+		apiBase:    cfg.APIBase,
+		vaultBase:  cfg.VaultBase,
+		version:    cfg.Version,
+		httpClient: cfg.HTTPClient,
+		logger:     cfg.Logger,
 	}
+
+	if c.apiBase == "" {
+		c.apiBase = DefaultAPIBase
+	}
+	if c.vaultBase == "" {
+		c.vaultBase = DefaultVaultBase
+	}
+	if c.version == "" {
+		c.version = DefaultAPIVersion
+	}
+	if c.httpClient == nil {
+		c.httpClient = &http.Client{Timeout: DefaultTimeout}
+	}
+
+	return c
 }
 
 // do performs an authenticated request and decodes the response into dest.
 func (c *Client) do(ctx context.Context, method, path string, params url.Values, useVault bool, dest any) error {
-	_, err := c.doWithRaw(ctx, method, path, params, useVault, dest)
-	return err
-}
-
-// doWithRaw performs an authenticated request, decodes into dest, and returns the raw JSON map.
-func (c *Client) doWithRaw(ctx context.Context, method, path string, params url.Values, useVault bool, dest any) (map[string]any, error) {
-	baseURL := c.cfg.APIBase
-	authKey := c.cfg.SecretKey
+	baseURL := c.apiBase
+	authKey := c.secretKey
 	if useVault {
-		baseURL = c.cfg.VaultBase
-		authKey = c.cfg.PublicKey
+		baseURL = c.vaultBase
+		authKey = c.publicKey
 	}
 
 	fullURL := baseURL + path
@@ -53,33 +88,29 @@ func (c *Client) doWithRaw(ctx context.Context, method, path string, params url.
 
 	req, err := http.NewRequestWithContext(ctx, method, fullURL, body)
 	if err != nil {
-		return nil, fmt.Errorf("creating request: %w", err)
+		return fmt.Errorf("omise: creating request: %w", err)
 	}
 
 	req.SetBasicAuth(authKey, "")
-	req.Header.Set("Omise-Version", "2019-05-29")
+	req.Header.Set("Omise-Version", c.version)
 	if params != nil {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
 
-	log.Printf("→ %s %s", method, fullURL)
-	if params != nil {
-		log.Printf("  Body: %s", sanitize(params))
-	}
+	c.log("request", slog.String("method", method), slog.String("url", fullURL))
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("executing request: %w", err)
+		return fmt.Errorf("omise: executing request: %w", err)
 	}
 	defer resp.Body.Close()
 
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("reading response: %w", err)
+		return fmt.Errorf("omise: reading response: %w", err)
 	}
 
-	log.Printf("← %d %s", resp.StatusCode, http.StatusText(resp.StatusCode))
-	log.Printf("  %s", respBody)
+	c.log("response", slog.Int("status", resp.StatusCode), slog.String("body", string(respBody)))
 
 	// Check for error response
 	var errResp struct {
@@ -88,21 +119,21 @@ func (c *Client) doWithRaw(ctx context.Context, method, path string, params url.
 		Message string `json:"message"`
 	}
 	if err := json.Unmarshal(respBody, &errResp); err == nil && errResp.Object == "error" {
-		return nil, &Error{Code: errResp.Code, Message: errResp.Message}
+		return &Error{
+			StatusCode: resp.StatusCode,
+			Code:       errResp.Code,
+			Message:    errResp.Message,
+		}
 	}
-
-	// Decode raw JSON map
-	var raw map[string]any
-	json.Unmarshal(respBody, &raw)
 
 	// Decode into typed destination
 	if dest != nil {
 		if err := json.Unmarshal(respBody, dest); err != nil {
-			return nil, fmt.Errorf("decoding response: %w", err)
+			return fmt.Errorf("omise: decoding response: %w", err)
 		}
 	}
 
-	return raw, nil
+	return nil
 }
 
 // api performs a request against api.omise.co.
@@ -110,25 +141,14 @@ func (c *Client) api(ctx context.Context, method, path string, params url.Values
 	return c.do(ctx, method, path, params, false, dest)
 }
 
-// apiWithRaw performs a request and also captures the raw response on Charge types.
-func (c *Client) apiWithRaw(ctx context.Context, method, path string, params url.Values, dest *Charge) error {
-	raw, err := c.doWithRaw(ctx, method, path, params, false, dest)
-	if err != nil {
-		return err
+// log emits a structured log message if a logger is configured.
+func (c *Client) log(msg string, attrs ...slog.Attr) {
+	if c.logger == nil {
+		return
 	}
-	dest.Raw = raw
-	return nil
-}
-
-// sanitize removes sensitive values from params for logging.
-func sanitize(params url.Values) string {
-	safe := make(url.Values)
-	for k, v := range params {
-		if strings.Contains(k, "number") || strings.Contains(k, "security_code") {
-			safe[k] = []string{"***"}
-		} else {
-			safe[k] = v
-		}
+	args := make([]any, len(attrs))
+	for i, a := range attrs {
+		args[i] = a
 	}
-	return safe.Encode()
+	c.logger.Debug(msg, args...)
 }

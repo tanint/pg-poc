@@ -14,7 +14,10 @@ type Card struct {
 
 // CardList represents a paginated list of cards.
 type CardList struct {
-	Data []Card `json:"data"`
+	Data   []Card `json:"data"`
+	Total  int    `json:"total"`
+	Offset int    `json:"offset"`
+	Limit  int    `json:"limit"`
 }
 
 // CardDeleteResponse represents the response from deleting a card.

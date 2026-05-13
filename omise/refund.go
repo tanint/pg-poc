@@ -14,7 +14,8 @@ type Refund struct {
 	Currency string  `json:"currency"`
 }
 
-// CreateRefund creates a refund on a charge. Empty amount = full refund.
+// CreateRefund creates a refund on a charge.
+// Empty amount refunds the full remaining amount.
 func (c *Client) CreateRefund(ctx context.Context, chargeID, amount string) (*Refund, error) {
 	var params url.Values
 	if amount != "" {
