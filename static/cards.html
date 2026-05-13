@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Omise POC - Cards</title>
+    <link rel="stylesheet" href="/static/shared.css">
+    <script src="https://cdn.omise.co/omise.js"></script>
+</head>
+<body>
+    <nav id="nav" class="nav"></nav>
+    <div id="state-bar" class="state-bar"></div>
+
+    <h1>② Saved Cards</h1>
+
+    <div id="card-list"><p>Loading cards...</p></div>
+    <div id="card-status" class="status" style="display:none;"></div>
+
+    <div class="section">
+        <h2>Add New Card</h2>
+        <form id="add-card-form">
+            <div class="form-group">
+                <label for="card-number">Card Number</label>
+                <input type="text" id="card-number" placeholder="4242 4242 4242 4242" maxlength="19" required>
+            </div>
+            <div class="form-group">
+                <label for="card-name">Name on Card</label>
+                <input type="text" id="card-name" value="TEST USER" required>
+            </div>
+            <div class="form-group">
+                <label for="exp-month">Expiry Month</label>
+                <input type="number" id="exp-month" min="1" max="12" value="12" required>
+            </div>
+            <div class="form-group">
+                <label for="exp-year">Expiry Year</label>
+                <input type="number" id="exp-year" min="2025" max="2035" value="2028" required>
+            </div>
+            <div class="form-group">
+                <label for="security-code">CVV</label>
+                <input type="text" id="security-code" maxlength="4" value="123" required>
+            </div>
+            <button type="submit" class="btn btn-primary" id="add-btn">Add Card</button>
+        </form>
+        <div id="add-status" class="status" style="display:none;"></div>
+    </div>
+
+    <div class="note">
+        <h4>Validation Points</h4>
+        <ul>
+            <li>After deleting the default card, does another card auto-promote?</li>
+            <li>Can you set a non-default card as default?</li>
+            <li>Multiple cards visible with correct last4/brand/expiry?</li>
+        </ul>
+    </div>
+
+    <script src="/static/shared.js"></script>
+    <script>
+        renderNav('cards');
+        let publicKey = '';
+
+        async function init() {
+            const resp = await fetch('/api/config');
+            const cfg = await resp.json();
+            publicKey = cfg.public_key;
+            Omise.setPublicKey(publicKey);
+            loadCards();
+        }
+        init();
+
+        function showCardStatus(msg, type) {
+            const el = document.getElementById('card-status');
+            el.style.display = 'block';
+            el.className = 'status ' + type;
+            el.innerHTML = msg;
+        }
+
+        async function loadCards() {
+            const listDiv = document.getElementById('card-list');
+            try {
+                const resp = await fetch('/api/cards');
+                const data = await resp.json();
+
+                if (data.error) {
+                    listDiv.innerHTML = `<div class="empty">${data.error}<br><a href="/">→ Make a CIT payment first</a></div>`;
+                    return;
+                }
+                if (!data.cards || data.cards.length === 0) {
+                    listDiv.innerHTML = '<div class="empty">No saved cards.<br><a href="/">→ Make a payment</a> or add one below.</div>';
+                    return;
+                }
+
+                let html = '';
+                for (const card of data.cards) {
+                    html += `
+                        <div class="card-item ${card.is_default ? 'default' : ''}">
+                            <div>
+                                <strong>${card.brand}</strong> •••• ${card.last_digits}
+                                ${card.is_default ? '<span class="card-badge">Default</span>' : ''}
+                                <br><small style="color:#666">Expires ${card.expiration_month}/${card.expiration_year} — ${card.name || ''}</small>
+                            </div>
+                            <div>
+                                ${!card.is_default ? `<button class="btn btn-sm btn-secondary" onclick="setDefault('${card.id}')">Set Default</button>` : ''}
+                                <button class="btn btn-sm btn-danger" onclick="deleteCard('${card.id}')">Delete</button>
+                            </div>
+                        </div>`;
+                }
+                listDiv.innerHTML = html;
+            } catch (err) {
+                listDiv.innerHTML = `<div class="empty">Error: ${err.message}</div>`;
+            }
+        }
+
+        async function deleteCard(cardId) {
+            if (!confirm('Delete this card?')) return;
+            const resp = await fetch(`/api/cards/${cardId}`, { method: 'DELETE' });
+            const data = await resp.json();
+            if (data.error) { showCardStatus(data.error, 'error'); return; }
+            showCardStatus(
+                `Card deleted. ${data.new_default_card ? 'New default: <code>' + data.new_default_card + '</code>' : '⚠️ No cards remaining.'}`,
+                data.new_default_card ? 'success' : 'warning'
+            );
+            loadCards();
+            renderNav('cards');
+        }
+
+        async function setDefault(cardId) {
+            const resp = await fetch(`/api/cards/${cardId}/default`, { method: 'PATCH' });
+            const data = await resp.json();
+            if (data.error) { showCardStatus(data.error, 'error'); return; }
+            showCardStatus(`Default card: <code>${data.default_card}</code>`, 'success');
+            loadCards();
+        }
+
+        document.getElementById('add-card-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const btn = document.getElementById('add-btn');
+            const statusEl = document.getElementById('add-status');
+            btn.disabled = true;
+            statusEl.style.display = 'block';
+            statusEl.className = 'status info';
+            statusEl.textContent = 'Creating token...';
+
+            Omise.createToken('card', {
+                name: document.getElementById('card-name').value,
+                number: document.getElementById('card-number').value.replace(/\s/g, ''),
+                expiration_month: parseInt(document.getElementById('exp-month').value),
+                expiration_year: parseInt(document.getElementById('exp-year').value),
+                security_code: document.getElementById('security-code').value,
+            }, async (code, response) => {
+                if (code !== 200 || response.object === 'error') {
+                    statusEl.className = 'status error';
+                    statusEl.textContent = `Token error: ${response.message}`;
+                    btn.disabled = false;
+                    return;
+                }
+                statusEl.textContent = 'Attaching card...';
+                const resp = await fetch('/api/cards', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                    body: `token=${response.id}`,
+                });
+                const data = await resp.json();
+                if (data.error) {
+                    statusEl.className = 'status error';
+                    statusEl.textContent = data.error;
+                } else {
+                    statusEl.className = 'status success';
+                    statusEl.textContent = 'Card added!';
+                    document.getElementById('card-number').value = '';
+                    loadCards();
+                }
+                btn.disabled = false;
+            });
+        });
+    </script>
+</body>
+</html>

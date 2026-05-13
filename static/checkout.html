@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Omise POC - Checkout</title>
+    <link rel="stylesheet" href="/static/shared.css">
+    <script src="https://cdn.omise.co/omise.js"></script>
+</head>
+<body>
+    <nav id="nav" class="nav"></nav>
+    <div id="state-bar" class="state-bar"></div>
+
+    <h1>① Checkout (CIT Charge with 3DS)</h1>
+
+    <form id="checkout-form">
+        <div class="form-group">
+            <label for="amount">Amount (THB)</label>
+            <input type="number" id="amount" step="0.01" min="20" value="1500.00" required>
+        </div>
+        <div class="form-group">
+            <label for="card-number">Card Number</label>
+            <input type="text" id="card-number" placeholder="4242 4242 4242 4242" maxlength="19" required>
+        </div>
+        <div class="form-group">
+            <label for="card-name">Name on Card</label>
+            <input type="text" id="card-name" placeholder="JOHN DOE" value="TEST USER" required>
+        </div>
+        <div class="form-group">
+            <label for="exp-month">Expiry Month</label>
+            <input type="number" id="exp-month" min="1" max="12" placeholder="12" value="12" required>
+        </div>
+        <div class="form-group">
+            <label for="exp-year">Expiry Year</label>
+            <input type="number" id="exp-year" min="2025" max="2035" placeholder="2028" value="2028" required>
+        </div>
+        <div class="form-group">
+            <label for="security-code">CVV</label>
+            <input type="text" id="security-code" placeholder="123" maxlength="4" value="123" required>
+        </div>
+        <button type="submit" class="btn btn-primary" id="pay-btn">Pay with 3D Secure</button>
+    </form>
+
+    <div id="status" class="status info" style="display:none;"></div>
+    <div id="next" class="next-step" style="display:none;"></div>
+
+    <div class="test-cards section">
+        <h3>Test Cards</h3>
+        <table>
+            <tr><th>Card Number</th><th>Result</th></tr>
+            <tr><td><code>4242 4242 4242 4242</code></td><td>✅ Success (3DS)</td></tr>
+            <tr><td><code>4111 1111 1114 0011</code></td><td>❌ insufficient_fund</td></tr>
+            <tr><td><code>4111 1111 1113 0012</code></td><td>❌ stolen_or_lost_card</td></tr>
+            <tr><td><code>4111 1111 1112 0013</code></td><td>❌ failed_processing</td></tr>
+            <tr><td><code>4111 1111 1111 0014</code></td><td>❌ payment_rejected</td></tr>
+            <tr><td><code>4111 1111 1119 0016</code></td><td>❌ failed_fraud_check</td></tr>
+            <tr><td><code>4111 1111 1118 0017</code></td><td>❌ invalid_account_number</td></tr>
+            <tr><td><code>4111 1111 1115 0002</code></td><td>❌ 3DS enrollment failure</td></tr>
+            <tr><td><code>4111 1111 1114 0003</code></td><td>❌ 3DS validation failure</td></tr>
+        </table>
+    </div>
+
+    <script src="/static/shared.js"></script>
+    <script>
+        renderNav('checkout');
+
+        let publicKey = '';
+        async function init() {
+            const resp = await fetch('/api/config');
+            const cfg = await resp.json();
+            publicKey = cfg.public_key;
+            Omise.setPublicKey(publicKey);
+        }
+        init();
+
+        const form = document.getElementById('checkout-form');
+        const statusDiv = document.getElementById('status');
+        const nextDiv = document.getElementById('next');
+        const payBtn = document.getElementById('pay-btn');
+
+        function showStatus(msg, type) {
+            statusDiv.style.display = 'block';
+            statusDiv.className = 'status ' + type;
+            statusDiv.innerHTML = msg;
+        }
+
+        form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            payBtn.disabled = true;
+            nextDiv.style.display = 'none';
+            showStatus('Creating token...', 'info');
+
+            const cardNumber = document.getElementById('card-number').value.replace(/\s/g, '');
+            const name = document.getElementById('card-name').value;
+            const expMonth = parseInt(document.getElementById('exp-month').value);
+            const expYear = parseInt(document.getElementById('exp-year').value);
+            const securityCode = document.getElementById('security-code').value;
+            const amount = Math.round(parseFloat(document.getElementById('amount').value) * 100);
+
+            Omise.createToken('card', {
+                name, number: cardNumber,
+                expiration_month: expMonth, expiration_year: expYear,
+                security_code: securityCode,
+            }, async (statusCode, response) => {
+                if (statusCode !== 200 || response.object === 'error') {
+                    showStatus(`Token error: ${response.message || 'Unknown error'}`, 'error');
+                    payBtn.disabled = false;
+                    return;
+                }
+
+                showStatus(`Token: <code>${response.id}</code> — Creating charge...`, 'info');
+
+                try {
+                    const chargeResp = await fetch('/api/charge', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                        body: `token=${response.id}&amount=${amount}`,
+                    });
+                    const charge = await chargeResp.json();
+
+                    if (charge.error) {
+                        showStatus(`Charge error: ${charge.error}`, 'error');
+                        payBtn.disabled = false;
+                        return;
+                    }
+
+                    if (charge.status === 'failed') {
+                        showStatus(
+                            `<strong>Charge failed</strong><br>` +
+                            `ID: <code>${charge.charge_id}</code><br>` +
+                            `Failure: <code>${charge.failure_code}</code> — ${charge.failure_message}`, 'error');
+                        payBtn.disabled = false;
+                        return;
+                    }
+
+                    if (charge.authorize_uri) {
+                        sessionStorage.setItem('charge_id', charge.charge_id);
+                        showStatus(
+                            `<strong>3DS Required</strong><br>` +
+                            `ID: <code>${charge.charge_id}</code><br>` +
+                            `Redirecting to 3DS in 1s...`, 'info');
+                        setTimeout(() => { window.location.href = charge.authorize_uri; }, 1000);
+                    } else {
+                        showStatus(
+                            `<strong>Charge completed</strong><br>` +
+                            `ID: <code>${charge.charge_id}</code><br>` +
+                            `Status: ${charge.status}`, 'success');
+                        nextDiv.style.display = 'block';
+                        nextDiv.innerHTML = '→ Next: <a href="/cards">Manage Cards</a> or <a href="/mit">Try MIT Charge</a>';
+                        payBtn.disabled = false;
+                    }
+                } catch (err) {
+                    showStatus(`Network error: ${err.message}`, 'error');
+                    payBtn.disabled = false;
+                }
+            });
+        });
+    </script>
+</body>
+</html>

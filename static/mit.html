@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Omise POC - MIT Charge</title>
+    <link rel="stylesheet" href="/static/shared.css">
+</head>
+<body>
+    <nav id="nav" class="nav"></nav>
+    <div id="state-bar" class="state-bar"></div>
+
+    <h1>③ MIT Charge (Recurring)</h1>
+
+    <div id="prereq" class="status warning" style="display:none;"></div>
+
+    <form id="mit-form">
+        <div class="form-group">
+            <label for="amount">Amount (THB)</label>
+            <input type="number" id="amount" step="0.01" min="20" value="2300.00" required>
+        </div>
+        <div class="quick-amounts">
+            <button type="button" onclick="setAmt(500)">500</button>
+            <button type="button" onclick="setAmt(1500)">1,500</button>
+            <button type="button" onclick="setAmt(2300)">2,300</button>
+            <button type="button" onclick="setAmt(5000)">5,000</button>
+            <button type="button" onclick="setAmt(10000)">10,000</button>
+        </div>
+        <button type="submit" class="btn btn-primary" id="charge-btn">Charge Default Card (MIT)</button>
+    </form>
+
+    <div id="result" class="status" style="display:none;"></div>
+    <div id="next" class="next-step" style="display:none;"></div>
+
+    <h3>Raw Response</h3>
+    <pre id="raw">Submit a charge to see the response</pre>
+
+    <div class="note">
+        <h4>MIT Validation Points</h4>
+        <ul>
+            <li>No 3DS redirect (<code>authorize_uri</code> should be null)</li>
+            <li>Status should be <code>successful</code> immediately (not <code>pending</code>)</li>
+            <li>Variable amounts work (different from original CIT)</li>
+            <li>Uses <code>recurring_reason=standing_order</code></li>
+            <li>Links to first CIT via <code>first_charge</code></li>
+            <li>Test: refund the first CIT, then try MIT again</li>
+        </ul>
+    </div>
+
+    <script src="/static/shared.js"></script>
+    <script>
+        renderNav('mit');
+
+        function setAmt(v) { document.getElementById('amount').value = v.toFixed(2); }
+
+        // Check prerequisites
+        loadState().then(state => {
+            const prereq = document.getElementById('prereq');
+            if (!state.customer_id) {
+                prereq.style.display = 'block';
+                prereq.innerHTML = '⚠️ No customer. <a href="/">Complete a CIT charge first</a>.';
+                document.getElementById('charge-btn').disabled = true;
+            } else {
+                const hasCIT = state.charges?.some(c => c.type === 'CIT' && c.status === 'successful');
+                if (!hasCIT) {
+                    prereq.style.display = 'block';
+                    prereq.innerHTML = '⚠️ No successful CIT charge found. MIT needs <code>first_charge</code> for best results. <a href="/">Make a CIT payment</a>.';
+                }
+            }
+        });
+
+        document.getElementById('mit-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const btn = document.getElementById('charge-btn');
+            const resultDiv = document.getElementById('result');
+            const nextDiv = document.getElementById('next');
+            btn.disabled = true;
+            nextDiv.style.display = 'none';
+
+            const amount = Math.round(parseFloat(document.getElementById('amount').value) * 100);
+            resultDiv.style.display = 'block';
+            resultDiv.className = 'status info';
+            resultDiv.innerHTML = 'Creating MIT charge...';
+
+            try {
+                const resp = await fetch('/api/mit', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                    body: `amount=${amount}`,
+                });
+                const data = await resp.json();
+                document.getElementById('raw').textContent = JSON.stringify(data, null, 2);
+
+                if (data.error) {
+                    resultDiv.className = 'status error';
+                    resultDiv.innerHTML = data.error;
+                } else if (data.status === 'successful') {
+                    resultDiv.className = 'status success';
+                    resultDiv.innerHTML = `
+                        <div class="detail"><label>Status:</label> ✅ Successful (immediate)</div>
+                        <div class="detail"><label>Charge ID:</label> <code>${data.charge_id}</code></div>
+                        <div class="detail"><label>Amount:</label> ${(data.amount / 100).toFixed(2)} THB</div>
+                        <div class="detail"><label>3DS:</label> ${data.authorize_uri ? '❌ Required (unexpected!)' : '✅ Not required'}</div>
+                        <div class="detail"><label>First Charge:</label> <code>${data.first_charge || 'none'}</code></div>
+                    `;
+                    nextDiv.style.display = 'block';
+                    nextDiv.innerHTML = '→ Next: <a href="/refund">Refund a charge</a> | Try different amounts above';
+                    renderNav('mit');
+                } else if (data.status === 'failed') {
+                    resultDiv.className = 'status error';
+                    resultDiv.innerHTML = `
+                        <div class="detail"><label>Status:</label> ❌ Failed (immediate)</div>
+                        <div class="detail"><label>Charge ID:</label> <code>${data.charge_id}</code></div>
+                        <div class="detail"><label>Failure:</label> <code>${data.failure_code}</code> — ${data.failure_message}</div>
+                        <div class="detail"><label>3DS:</label> ${data.authorize_uri ? '❌ Required (unexpected!)' : '✅ Not required'}</div>
+                    `;
+                } else {
+                    resultDiv.className = 'status warning';
+                    resultDiv.innerHTML = `Status: <code>${data.status}</code> — MIT should not be pending!`;
+                }
+            } catch (err) {
+                resultDiv.className = 'status error';
+                resultDiv.innerHTML = `Network error: ${err.message}`;
+            }
+            btn.disabled = false;
+        });
+    </script>
+</body>
+</html>

@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Omise POC - Refund</title>
+    <link rel="stylesheet" href="/static/shared.css">
+</head>
+<body>
+    <nav id="nav" class="nav"></nav>
+    <div id="state-bar" class="state-bar"></div>
+
+    <h1>④ Refund</h1>
+
+    <form id="refund-form">
+        <div class="form-group">
+            <label for="charge-select">Charge</label>
+            <select id="charge-select" required>
+                <option value="">Loading...</option>
+            </select>
+        </div>
+        <div class="form-group">
+            <label for="amount">Refund Amount (THB)</label>
+            <input type="number" id="amount" step="0.01" min="0" placeholder="Leave empty for full refund">
+            <small style="color:#666">Empty = full remaining amount</small>
+        </div>
+        <button type="submit" class="btn btn-danger" id="refund-btn">Refund</button>
+    </form>
+
+    <div id="result" class="status" style="display:none;"></div>
+
+    <h3>Raw Response</h3>
+    <pre id="raw">Submit a refund to see the response</pre>
+
+    <div class="note">
+        <h4>Refund Validation Points</h4>
+        <ul>
+            <li><strong>Void:</strong> <code>voided=true</code> → user sees "Payment cancelled"</li>
+            <li><strong>Refund:</strong> <code>voided=false</code> → user sees "Refund in progress"</li>
+            <li>Full refund: <code>refundable=false</code> after</li>
+            <li>Partial: remaining balance still refundable</li>
+            <li>Over-refund: should return error</li>
+            <li>Max 15 partials per charge, 365-day window</li>
+            <li><strong>Test:</strong> Refund the first CIT, then try MIT on the MIT page</li>
+        </ul>
+    </div>
+
+    <script src="/static/shared.js"></script>
+    <script>
+        renderNav('refund');
+
+        async function loadCharges() {
+            const select = document.getElementById('charge-select');
+            try {
+                const resp = await fetch('/api/charges');
+                const charges = await resp.json();
+                select.innerHTML = '';
+                if (!charges || charges.length === 0) {
+                    select.innerHTML = '<option value="">No charges — make a payment first</option>';
+                    return;
+                }
+                const sorted = [...charges].reverse();
+                for (const c of sorted) {
+                    const opt = document.createElement('option');
+                    opt.value = c.id;
+                    opt.textContent = `${c.id} — ${(c.amount/100).toFixed(2)} THB (${c.type}, ${c.status})`;
+                    select.appendChild(opt);
+                }
+            } catch (err) {
+                select.innerHTML = `<option value="">Error: ${err.message}</option>`;
+            }
+        }
+        loadCharges();
+
+        document.getElementById('refund-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const btn = document.getElementById('refund-btn');
+            const resultDiv = document.getElementById('result');
+            btn.disabled = true;
+
+            const chargeID = document.getElementById('charge-select').value;
+            if (!chargeID) { alert('Select a charge'); btn.disabled = false; return; }
+
+            const amountTHB = document.getElementById('amount').value;
+            const amountSatang = amountTHB ? Math.round(parseFloat(amountTHB) * 100).toString() : '';
+
+            resultDiv.style.display = 'block';
+            resultDiv.className = 'status info';
+            resultDiv.innerHTML = `Refunding... (${amountSatang ? (amountSatang/100).toFixed(2) + ' THB' : 'full amount'})`;
+
+            try {
+                const body = amountSatang ? `charge_id=${chargeID}&amount=${amountSatang}` : `charge_id=${chargeID}`;
+                const resp = await fetch('/api/refund', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                    body,
+                });
+                const data = await resp.json();
+                document.getElementById('raw').textContent = JSON.stringify(data, null, 2);
+
+                if (data.error) {
+                    resultDiv.className = 'status error';
+                    resultDiv.innerHTML = `Error: ${data.error}`;
+                } else {
+                    const r = data.refund;
+                    const c = data.charge;
+
+                    if (r.voided) {
+                        resultDiv.className = 'status warning';
+                        resultDiv.innerHTML = `
+                            <div class="detail"><label>Type:</label> ⚡ <strong>VOID</strong> (before settlement)</div>
+                            <div class="detail"><label>User message:</label> "Payment cancelled"</div>
+                        `;
+                    } else {
+                        resultDiv.className = 'status success';
+                        resultDiv.innerHTML = `
+                            <div class="detail"><label>Type:</label> 💸 <strong>REFUND</strong> (after settlement)</div>
+                            <div class="detail"><label>User message:</label> "Refund in progress"</div>
+                        `;
+                    }
+                    resultDiv.innerHTML += `
+                        <div class="detail"><label>Refund ID:</label> <code>${r.id}</code></div>
+                        <div class="detail"><label>Amount:</label> ${(r.amount/100).toFixed(2)} THB</div>
+                        <div class="detail"><label>Status:</label> ${r.status}</div>
+                    `;
+                    if (c) {
+                        resultDiv.innerHTML += `
+                            <hr style="margin:10px 0;border:none;border-top:1px solid #ddd">
+                            <div class="detail"><label>Charge total:</label> ${(c.amount/100).toFixed(2)} THB</div>
+                            <div class="detail"><label>Refunded total:</label> ${(c.refunded_amount/100).toFixed(2)} THB</div>
+                            <div class="detail"><label>Still refundable:</label> ${c.refundable ? '✅ Yes' : '❌ No (fully refunded)'}</div>
+                        `;
+                    }
+                }
+            } catch (err) {
+                resultDiv.className = 'status error';
+                resultDiv.innerHTML = `Network error: ${err.message}`;
+            }
+            btn.disabled = false;
+        });
+    </script>
+</body>
+</html>

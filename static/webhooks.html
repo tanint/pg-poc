@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Omise POC - Webhooks</title>
+    <link rel="stylesheet" href="/static/shared.css">
+</head>
+<body>
+    <nav id="nav" class="nav"></nav>
+    <div id="state-bar" class="state-bar"></div>
+
+    <h1>⑤ Webhook Events</h1>
+
+    <div style="margin-bottom:15px;">
+        <button class="btn btn-secondary btn-sm" onclick="loadEvents()">🔄 Refresh</button>
+        <small style="color:#666; margin-left:10px;">Auto-refreshes every 5s</small>
+    </div>
+
+    <div id="event-list"><div class="empty">Loading...</div></div>
+
+    <div class="note">
+        <h4>Webhook Validation Points</h4>
+        <ul>
+            <li><code>charge.complete</code> fires after 3DS CIT completion</li>
+            <li><code>charge.complete</code> does NOT fire for MIT (no 3DS)</li>
+            <li>Events verified by fetching the charge via API (Event Verification)</li>
+            <li>Response returns 200 OK immediately</li>
+        </ul>
+    </div>
+
+    <script src="/static/shared.js"></script>
+    <script>
+        renderNav('webhooks');
+
+        async function loadEvents() {
+            const list = document.getElementById('event-list');
+            try {
+                const resp = await fetch('/api/webhook/events');
+                const events = await resp.json();
+
+                if (!events || events.length === 0) {
+                    list.innerHTML = '<div class="empty">No webhook events yet.<br>Make a CIT charge with 3DS to trigger <code>charge.complete</code>.</div>';
+                    return;
+                }
+
+                let html = '';
+                for (const evt of events) {
+                    let sigClass = 'no-sig', sigText = '⚠️ Unverified';
+                    if (evt.verified) { sigClass = 'valid'; sigText = '✅ Verified'; }
+
+                    html += `
+                        <div class="event ${sigClass}">
+                            <div class="event-header">
+                                <span class="event-type">${evt.event_type}</span>
+                                <span class="event-sig ${sigClass}">${sigText}</span>
+                            </div>
+                            <small style="color:#666">${evt.id} — ${new Date(evt.received_at).toLocaleTimeString()}</small>
+                            <details style="margin-top:5px"><summary style="cursor:pointer;font-size:12px;color:#0066cc">Payload</summary>
+                                <pre style="margin-top:5px">${JSON.stringify(evt.payload, null, 2)}</pre>
+                            </details>
+                        </div>`;
+                }
+                list.innerHTML = html;
+            } catch (err) {
+                list.innerHTML = `<div class="empty">Error: ${err.message}</div>`;
+            }
+        }
+
+        loadEvents();
+        setInterval(loadEvents, 5000);
+    </script>
+</body>
+</html>

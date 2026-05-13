@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Omise POC - Charge Result</title>
+    <link rel="stylesheet" href="/static/shared.css">
+</head>
+<body>
+    <nav id="nav" class="nav"></nav>
+    <div id="state-bar" class="state-bar"></div>
+
+    <h1>Charge Result</h1>
+
+    <div id="result" class="status info">
+        <p>Checking charge status...</p>
+    </div>
+
+    <div id="next" class="next-step" style="display:none;"></div>
+
+    <h3>Raw Response</h3>
+    <pre id="raw"></pre>
+
+    <script src="/static/shared.js"></script>
+    <script>
+        renderNav('checkout');
+
+        const resultDiv = document.getElementById('result');
+        const rawPre = document.getElementById('raw');
+        const nextDiv = document.getElementById('next');
+
+        async function checkStatus() {
+            let chargeId = sessionStorage.getItem('charge_id');
+            if (!chargeId) {
+                resultDiv.innerHTML = '<p>No charge ID found. Go to <a href="/">Checkout</a> and make a payment.</p>';
+                resultDiv.className = 'status error';
+                return;
+            }
+
+            let attempts = 0;
+            const maxAttempts = 20;
+
+            async function poll() {
+                attempts++;
+                try {
+                    const resp = await fetch(`/api/charge/status?id=${chargeId}`);
+                    const data = await resp.json();
+                    rawPre.textContent = JSON.stringify(data, null, 2);
+
+                    if (data.status === 'successful') {
+                        let html = `
+                            <div class="detail"><label>Status:</label> ✅ Successful</div>
+                            <div class="detail"><label>Charge ID:</label> <code>${data.charge_id}</code></div>
+                            <div class="detail"><label>Amount:</label> ${(data.amount / 100).toFixed(2)} ${data.currency}</div>
+                        `;
+                        if (data.card) {
+                            html += `
+                                <div class="detail"><label>Card:</label> ${data.card.brand} •••• ${data.card.last_digits}</div>
+                                <div class="detail"><label>Expiry:</label> ${data.card.expiration_month}/${data.card.expiration_year}</div>
+                            `;
+                        }
+                        resultDiv.innerHTML = html;
+                        resultDiv.className = 'status success';
+                        sessionStorage.removeItem('charge_id');
+                        nextDiv.style.display = 'block';
+                        nextDiv.innerHTML = '→ Next: <a href="/cards">Manage Cards</a> | <a href="/mit">Try MIT Charge</a> | <a href="/refund">Refund this charge</a>';
+                        renderNav('checkout');
+                        return;
+                    }
+
+                    if (data.status === 'failed') {
+                        resultDiv.innerHTML = `
+                            <div class="detail"><label>Status:</label> ❌ Failed</div>
+                            <div class="detail"><label>Charge ID:</label> <code>${data.charge_id}</code></div>
+                            <div class="detail"><label>Failure:</label> <code>${data.failure_code}</code> — ${data.failure_message}</div>
+                        `;
+                        resultDiv.className = 'status error';
+                        sessionStorage.removeItem('charge_id');
+                        nextDiv.style.display = 'block';
+                        nextDiv.innerHTML = '→ <a href="/">Try again with a different card</a>';
+                        return;
+                    }
+
+                    if (attempts < maxAttempts) {
+                        resultDiv.innerHTML = `<p>Status: <code>${data.status}</code> — polling (${attempts}/${maxAttempts})...</p>`;
+                        setTimeout(poll, 2000);
+                    } else {
+                        resultDiv.innerHTML = `<p>Timed out. Status: <code>${data.status}</code></p>`;
+                        resultDiv.className = 'status warning';
+                    }
+                } catch (err) {
+                    resultDiv.innerHTML = `<p>Error: ${err.message}</p>`;
+                    resultDiv.className = 'status error';
+                }
+            }
+            poll();
+        }
+        checkStatus();
+    </script>
+</body>
+</html>
