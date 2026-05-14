@@ -78,16 +78,27 @@
     <div class="test-cards section">
         <h3>Test Cards</h3>
         <table>
-            <tr><th>Card Number</th><th>Result</th></tr>
-            <tr><td><code>4242 4242 4242 4242</code></td><td>✅ Success (3DS)</td></tr>
-            <tr><td><code>4111 1111 1114 0011</code></td><td>❌ insufficient_fund</td></tr>
-            <tr><td><code>4111 1111 1113 0012</code></td><td>❌ stolen_or_lost_card</td></tr>
-            <tr><td><code>4111 1111 1112 0013</code></td><td>❌ failed_processing</td></tr>
-            <tr><td><code>4111 1111 1111 0014</code></td><td>❌ payment_rejected</td></tr>
-            <tr><td><code>4111 1111 1119 0016</code></td><td>❌ failed_fraud_check</td></tr>
-            <tr><td><code>4111 1111 1118 0017</code></td><td>❌ invalid_account_number</td></tr>
-            <tr><td><code>4111 1111 1115 0002</code></td><td>❌ 3DS enrollment failure</td></tr>
-            <tr><td><code>4111 1111 1114 0003</code></td><td>❌ 3DS validation failure</td></tr>
+            <tr><th>Card Number</th><th>Brand</th><th>Result</th></tr>
+            <tr><td><code>4242 4242 4242 4242</code></td><td>Visa</td><td>✅ Success</td></tr>
+            <tr><td><code>4111 1111 1111 1111</code></td><td>Visa</td><td>✅ Success</td></tr>
+            <tr><td><code>5555 5555 5555 4444</code></td><td>Mastercard</td><td>✅ Success</td></tr>
+            <tr><td><code>5454 5454 5454 5454</code></td><td>Mastercard</td><td>✅ Success</td></tr>
+            <tr><td><code>3530 1113 3330 0000</code></td><td>JCB</td><td>✅ Success</td></tr>
+            <tr><td><code>3566 1111 1111 1113</code></td><td>JCB</td><td>✅ Success</td></tr>
+            <tr><td><code>3782 8224 6310 005</code></td><td>Amex</td><td>✅ Success</td></tr>
+            <tr><td><code>6447 0324 0000 0000 001</code></td><td>Discover</td><td>✅ Success</td></tr>
+            <tr><td><code>3602 1042 0000 04</code></td><td>Diners</td><td>✅ Success</td></tr>
+            <tr><td><code>6250 9470 0000 0006</code></td><td>UnionPay</td><td>✅ Success</td></tr>
+            <tr><td colspan="3" style="padding-top:10px;font-weight:600">Failure Cards</td></tr>
+            <tr><td><code>4111 1111 1114 0011</code></td><td>Visa</td><td>❌ insufficient_fund</td></tr>
+            <tr><td><code>4111 1111 1113 0012</code></td><td>Visa</td><td>❌ stolen_or_lost_card</td></tr>
+            <tr><td><code>4111 1111 1112 0013</code></td><td>Visa</td><td>❌ failed_processing</td></tr>
+            <tr><td><code>4111 1111 1111 0014</code></td><td>Visa</td><td>❌ payment_rejected</td></tr>
+            <tr><td><code>4111 1111 1119 0016</code></td><td>Visa</td><td>❌ failed_fraud_check</td></tr>
+            <tr><td><code>4111 1111 1118 0017</code></td><td>Visa</td><td>❌ invalid_account_number</td></tr>
+            <tr><td colspan="3" style="padding-top:10px;font-weight:600">3DS Failure Cards</td></tr>
+            <tr><td><code>4111 1111 1115 0002</code></td><td>Visa</td><td>❌ 3DS enrollment failure</td></tr>
+            <tr><td><code>4111 1111 1114 0003</code></td><td>Visa</td><td>❌ 3DS validation failure</td></tr>
         </table>
     </div>
 
