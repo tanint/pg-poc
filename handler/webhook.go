@@ -6,9 +6,12 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"os"
 	"sync"
 	"time"
 )
+
+const webhookFile = "webhooks.json"
 
 // WebhookEvent represents a received webhook event.
 type WebhookEvent struct {
@@ -19,16 +22,18 @@ type WebhookEvent struct {
 	Payload    any       `json:"payload"`
 }
 
-// WebhookStore holds received webhook events in memory.
+// WebhookStore holds webhook events and persists them to a JSON file.
 type WebhookStore struct {
 	mu     sync.RWMutex
 	events []WebhookEvent
 }
 
 func NewWebhookStore() *WebhookStore {
-	return &WebhookStore{
+	ws := &WebhookStore{
 		events: make([]WebhookEvent, 0),
 	}
+	ws.load()
+	return ws
 }
 
 func (ws *WebhookStore) Add(event WebhookEvent) {
@@ -38,6 +43,7 @@ func (ws *WebhookStore) Add(event WebhookEvent) {
 	if len(ws.events) > 100 {
 		ws.events = ws.events[:100]
 	}
+	ws.save()
 }
 
 func (ws *WebhookStore) GetAll() []WebhookEvent {
@@ -46,6 +52,22 @@ func (ws *WebhookStore) GetAll() []WebhookEvent {
 	events := make([]WebhookEvent, len(ws.events))
 	copy(events, ws.events)
 	return events
+}
+
+func (ws *WebhookStore) load() {
+	data, err := os.ReadFile(webhookFile)
+	if err != nil {
+		return
+	}
+	json.Unmarshal(data, &ws.events)
+}
+
+func (ws *WebhookStore) save() {
+	data, err := json.MarshalIndent(ws.events, "", "  ")
+	if err != nil {
+		return
+	}
+	os.WriteFile(webhookFile, data, 0644)
 }
 
 // handleWebhook receives Omise webhook events and verifies them via API lookup.
@@ -96,7 +118,6 @@ func (h *Handler) handleWebhook(w http.ResponseWriter, r *http.Request) {
 		Payload:    payload,
 	})
 
-	// Return 200 immediately
 	w.WriteHeader(http.StatusOK)
 	fmt.Fprint(w, "ok")
 }
