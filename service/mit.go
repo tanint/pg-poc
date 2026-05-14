@@ -6,7 +6,9 @@ import (
 	"log"
 	"time"
 
-	"omise-poc/omise"
+	"github.com/omise/omise-go"
+	"github.com/omise/omise-go/operations"
+
 	"omise-poc/store"
 )
 
@@ -23,12 +25,12 @@ type MITResult struct {
 
 // MITService handles MIT charge business logic.
 type MITService struct {
-	omise *omise.Client
-	store *store.Store
+	client *omise.Client
+	store  *store.Store
 }
 
 func NewMITService(client *omise.Client, st *store.Store) *MITService {
-	return &MITService{omise: client, store: st}
+	return &MITService{client: client, store: st}
 }
 
 // CreateMITCharge charges the default card with standing_order recurring reason.
@@ -40,29 +42,25 @@ func (s *MITService) CreateMITCharge(ctx context.Context, amount string) (*MITRe
 
 	firstChargeID := s.store.FirstCITChargeID()
 
-	log.Printf("Creating MIT charge: amount=%s, customer=%s, first_charge=%s", amount, customerID, firstChargeID)
-
-	charge, err := s.omise.CreateCharge(ctx, omise.ChargeParams{
+	amountInt := parseInt64(amount)
+	createCharge := &operations.CreateCharge{
 		Customer:             customerID,
-		Amount:               amount,
+		Amount:               amountInt,
 		Currency:             "THB",
-		Capture:              true,
-		TransactionIndicator: "MIT",
-		RecurringReason:      "standing_order",
+		TransactionIndicator: omise.MIT,
+		RecurringReason:      omise.StandingOrder,
 		FirstCharge:          firstChargeID,
-	})
+	}
+
+	charge := &omise.Charge{}
+	err := s.client.Do(charge, createCharge)
 	if err != nil {
-		// If first_charge caused the error, retry without it
+		// Retry without first_charge if it caused the error
 		if firstChargeID != "" {
 			log.Printf("MIT with first_charge failed, retrying without: %v", err)
-			charge, err = s.omise.CreateCharge(ctx, omise.ChargeParams{
-				Customer:             customerID,
-				Amount:               amount,
-				Currency:             "THB",
-				Capture:              true,
-				TransactionIndicator: "MIT",
-				RecurringReason:      "standing_order",
-			})
+			createCharge.FirstCharge = ""
+			charge = &omise.Charge{}
+			err = s.client.Do(charge, createCharge)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("create MIT charge failed: %w", err)
@@ -73,19 +71,17 @@ func (s *MITService) CreateMITCharge(ctx context.Context, amount string) (*MITRe
 		ID:        charge.ID,
 		Amount:    int(charge.Amount),
 		Type:      "MIT",
-		Status:    charge.Status,
+		Status:    string(charge.Status),
 		CreatedAt: time.Now(),
 	})
 
-	log.Printf("MIT charge created: %s (status=%s)", charge.ID, charge.Status)
-
 	return &MITResult{
 		ChargeID:       charge.ID,
-		Status:         charge.Status,
+		Status:         string(charge.Status),
 		AuthorizeURI:   charge.AuthorizeURI,
-		FailureCode:    charge.FailureCode,
-		FailureMessage: charge.FailureMessage,
-		Amount:         charge.Amount,
+		FailureCode:    ptrStr(charge.FailureCode),
+		FailureMessage: ptrStr(charge.FailureMessage),
+		Amount:         float64(charge.Amount),
 		FirstCharge:    firstChargeID,
 	}, nil
 }

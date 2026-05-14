@@ -1,15 +1,14 @@
 package main
 
 import (
-	"context"
 	"log"
-	"log/slog"
 	"net/http"
-	"os"
+
+	"github.com/omise/omise-go"
+	"github.com/omise/omise-go/operations"
 
 	"omise-poc/config"
 	"omise-poc/handler"
-	"omise-poc/omise"
 	"omise-poc/service"
 	"omise-poc/store"
 )
@@ -17,18 +16,16 @@ import (
 func main() {
 	cfg := config.Load()
 
-	// Initialize Omise client
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	client := omise.NewClient(omise.ClientConfig{
-		PublicKey: cfg.PublicKey,
-		SecretKey: cfg.SecretKey,
-		Logger:    logger,
-	})
+	// Initialize Omise SDK client
+	client, err := omise.NewClient(cfg.PublicKey, cfg.SecretKey)
+	if err != nil {
+		log.Fatalf("Failed to create Omise client: %v", err)
+	}
 
 	// Verify connectivity
 	log.Println("Verifying Omise API connectivity...")
-	account, err := client.GetAccount(context.Background())
-	if err != nil {
+	account := &omise.Account{}
+	if err := client.Do(account, &operations.RetrieveAccount{}); err != nil {
 		log.Fatalf("Failed to connect to Omise: %v", err)
 	}
 	log.Printf("Connected to Omise account: %s (%s)", account.Email, account.ID)

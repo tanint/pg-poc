@@ -3,11 +3,12 @@ package service
 import (
 	"context"
 	"fmt"
-	"log"
 	"time"
 
+	"github.com/omise/omise-go"
+	"github.com/omise/omise-go/operations"
+
 	"omise-poc/config"
-	"omise-poc/omise"
 	"omise-poc/store"
 )
 
@@ -36,95 +37,53 @@ type ChargeStatusResult struct {
 type CardInfo struct {
 	LastDigits      string
 	Brand           string
-	ExpirationMonth float64
-	ExpirationYear  float64
+	ExpirationMonth int
+	ExpirationYear  int
 }
 
 // ChargeService handles CIT charge business logic.
 type ChargeService struct {
-	cfg   config.Config
-	omise *omise.Client
-	store *store.Store
+	cfg    config.Config
+	client *omise.Client
+	store  *store.Store
 }
 
 func NewChargeService(cfg config.Config, client *omise.Client, st *store.Store) *ChargeService {
-	return &ChargeService{cfg: cfg, omise: client, store: st}
+	return &ChargeService{cfg: cfg, client: client, store: st}
 }
 
-// CreateCITCharge orchestrates: create/reuse customer → attach card → create CIT charge.
-// Either token (new card) or cardID (existing saved card) must be provided.
-func (s *ChargeService) CreateCITCharge(ctx context.Context, token, cardID, amount string) (*ChargeResult, error) {
-	var customerID string
-	var err error
-
-	if token != "" {
-		// New card flow: ensure customer exists and attach the card
-		customerID, err = s.ensureCustomerWithCard(ctx, token)
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		// Saved card flow: customer must already exist
-		customerID = s.store.GetCustomerID()
-		if customerID == "" {
-			return nil, fmt.Errorf("no customer found — cannot charge saved card")
-		}
-	}
-
-	log.Printf("Creating CIT charge: amount=%s, customer=%s, card=%s", amount, customerID, cardID)
-
-	params := omise.ChargeParams{
-		Customer:             customerID,
-		Amount:               amount,
-		Currency:             "THB",
-		Capture:              true,
-		ReturnURI:            s.cfg.BaseURL + "/result",
-		TransactionIndicator: "CIT",
-	}
-	if cardID != "" {
-		params.Card = cardID
-	}
-
-	charge, err := s.omise.CreateCharge(ctx, params)
+// ChargeWithToken creates a CIT charge using a new card token.
+// Creates/reuses customer, attaches the card, then charges.
+func (s *ChargeService) ChargeWithToken(ctx context.Context, token, amount string) (*ChargeResult, error) {
+	customerID, err := s.ensureCustomerWithCard(token)
 	if err != nil {
-		return nil, fmt.Errorf("create charge failed: %w", err)
+		return nil, err
 	}
 
-	s.store.AddCharge(store.Charge{
-		ID:        charge.ID,
-		Amount:    int(charge.Amount),
-		Type:      "CIT",
-		Status:    charge.Status,
-		CreatedAt: time.Now(),
-	})
+	return s.createCITCharge(customerID, "", amount)
+}
 
-	// Store as first charge if this is the first successful CIT
-	if charge.Status == "successful" {
-		s.store.SetFirstCITChargeID(charge.ID)
+// ChargeWithCard creates a CIT charge using an existing saved card.
+func (s *ChargeService) ChargeWithCard(ctx context.Context, cardID, amount string) (*ChargeResult, error) {
+	customerID := s.store.GetCustomerID()
+	if customerID == "" {
+		return nil, fmt.Errorf("no customer found — cannot charge saved card")
 	}
 
-	log.Printf("Charge created: %s (status=%s)", charge.ID, charge.Status)
-
-	return &ChargeResult{
-		ChargeID:       charge.ID,
-		Status:         charge.Status,
-		AuthorizeURI:   charge.AuthorizeURI,
-		FailureCode:    charge.FailureCode,
-		FailureMessage: charge.FailureMessage,
-	}, nil
+	return s.createCITCharge(customerID, cardID, amount)
 }
 
 // GetChargeStatus fetches and returns the current status of a charge.
 func (s *ChargeService) GetChargeStatus(ctx context.Context, chargeID string) (*ChargeStatusResult, error) {
-	charge, err := s.omise.GetCharge(ctx, chargeID)
-	if err != nil {
+	charge := &omise.Charge{}
+	if err := s.client.Do(charge, &operations.RetrieveCharge{ChargeID: chargeID}); err != nil {
 		return nil, fmt.Errorf("get charge failed: %w", err)
 	}
 
-	s.store.UpdateChargeStatus(chargeID, charge.Status)
+	s.store.UpdateChargeStatus(chargeID, string(charge.Status))
 
-	// If this is a CIT that just became successful, store as first charge
-	if charge.Status == "successful" {
+	// Set first charge ID on first successful CIT
+	if charge.Status == omise.ChargeSuccessful {
 		charges := s.store.GetCharges()
 		for _, c := range charges {
 			if c.ID == chargeID && c.Type == "CIT" {
@@ -136,19 +95,19 @@ func (s *ChargeService) GetChargeStatus(ctx context.Context, chargeID string) (*
 
 	result := &ChargeStatusResult{
 		ChargeID:       charge.ID,
-		Status:         charge.Status,
-		FailureCode:    charge.FailureCode,
-		FailureMessage: charge.FailureMessage,
+		Status:         string(charge.Status),
+		FailureCode:    ptrStr(charge.FailureCode),
+		FailureMessage: ptrStr(charge.FailureMessage),
 		AuthorizeURI:   charge.AuthorizeURI,
-		Amount:         charge.Amount,
-		Currency:       charge.Currency,
+		Amount:         float64(charge.Amount),
+		Currency:       string(charge.Currency),
 	}
 
 	if charge.Card != nil {
 		result.Card = &CardInfo{
 			LastDigits:      charge.Card.LastDigits,
 			Brand:           charge.Card.Brand,
-			ExpirationMonth: charge.Card.ExpirationMonth,
+			ExpirationMonth: int(charge.Card.ExpirationMonth),
 			ExpirationYear:  charge.Card.ExpirationYear,
 		}
 	}
@@ -156,25 +115,60 @@ func (s *ChargeService) GetChargeStatus(ctx context.Context, chargeID string) (*
 	return result, nil
 }
 
-func (s *ChargeService) ensureCustomerWithCard(ctx context.Context, token string) (string, error) {
+// --- private ---
+
+func (s *ChargeService) createCITCharge(customerID, cardID, amount string) (*ChargeResult, error) {
+	createCharge := &operations.CreateCharge{
+		Customer:             customerID,
+		Amount:               parseInt64(amount),
+		Currency:             "THB",
+		ReturnURI:            s.cfg.BaseURL + "/result",
+		TransactionIndicator: omise.CIT,
+	}
+	if cardID != "" {
+		createCharge.Card = cardID
+	}
+
+	charge := &omise.Charge{}
+	if err := s.client.Do(charge, createCharge); err != nil {
+		return nil, fmt.Errorf("create charge failed: %w", err)
+	}
+
+	s.store.AddCharge(store.Charge{
+		ID:        charge.ID,
+		Amount:    int(charge.Amount),
+		Type:      "CIT",
+		Status:    string(charge.Status),
+		CreatedAt: time.Now(),
+	})
+
+	return &ChargeResult{
+		ChargeID:       charge.ID,
+		Status:         string(charge.Status),
+		AuthorizeURI:   charge.AuthorizeURI,
+		FailureCode:    ptrStr(charge.FailureCode),
+		FailureMessage: ptrStr(charge.FailureMessage),
+	}, nil
+}
+
+func (s *ChargeService) ensureCustomerWithCard(token string) (string, error) {
 	customerID := s.store.GetCustomerID()
 
 	if customerID == "" {
-		// First time: create customer with card attached
-		log.Println("Creating new Omise customer...")
-		cust, err := s.omise.CreateCustomer(ctx, omise.CreateCustomerParams{Card: token})
-		if err != nil {
+		customer := &omise.Customer{}
+		if err := s.client.Do(customer, &operations.CreateCustomer{Card: token}); err != nil {
 			return "", fmt.Errorf("create customer failed: %w", err)
 		}
-		customerID = cust.ID
+		customerID = customer.ID
 		if err := s.store.SetCustomerID(customerID); err != nil {
 			return "", fmt.Errorf("save customer ID failed: %w", err)
 		}
-		log.Printf("Customer created: %s", customerID)
 	} else {
-		// Customer exists: attach token so the charge can use it
-		log.Printf("Attaching card to existing customer %s...", customerID)
-		if _, err := s.omise.AttachCard(ctx, customerID, token); err != nil {
+		customer := &omise.Customer{}
+		if err := s.client.Do(customer, &operations.UpdateCustomer{
+			CustomerID: customerID,
+			Card:       token,
+		}); err != nil {
 			return "", fmt.Errorf("attach card failed: %w", err)
 		}
 	}

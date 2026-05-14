@@ -3,21 +3,22 @@ package service
 import (
 	"context"
 	"fmt"
-	"log"
 
-	"omise-poc/omise"
+	"github.com/omise/omise-go"
+	"github.com/omise/omise-go/operations"
+
 	"omise-poc/store"
 )
 
 // CardItem represents a card in the list.
 type CardItem struct {
-	ID              string  `json:"id"`
-	LastDigits      string  `json:"last_digits"`
-	Brand           string  `json:"brand"`
-	ExpirationMonth float64 `json:"expiration_month"`
-	ExpirationYear  float64 `json:"expiration_year"`
-	Name            string  `json:"name"`
-	IsDefault       bool    `json:"is_default"`
+	ID              string `json:"id"`
+	LastDigits      string `json:"last_digits"`
+	Brand           string `json:"brand"`
+	ExpirationMonth int    `json:"expiration_month"`
+	ExpirationYear  int    `json:"expiration_year"`
+	Name            string `json:"name"`
+	IsDefault       bool   `json:"is_default"`
 }
 
 // CardListResult holds the card list response.
@@ -36,12 +37,12 @@ type CardDeleteResult struct {
 
 // CardService handles card management business logic.
 type CardService struct {
-	omise *omise.Client
-	store *store.Store
+	client *omise.Client
+	store  *store.Store
 }
 
 func NewCardService(client *omise.Client, st *store.Store) *CardService {
-	return &CardService{omise: client, store: st}
+	return &CardService{client: client, store: st}
 }
 
 // ListCards fetches cards from Omise and merges default_card info.
@@ -51,23 +52,25 @@ func (s *CardService) ListCards(ctx context.Context) (*CardListResult, error) {
 		return nil, fmt.Errorf("no customer found — complete a CIT charge first")
 	}
 
-	customer, err := s.omise.GetCustomer(ctx, customerID)
-	if err != nil {
+	// Fetch customer to get default_card
+	customer := &omise.Customer{}
+	if err := s.client.Do(customer, &operations.RetrieveCustomer{CustomerID: customerID}); err != nil {
 		return nil, fmt.Errorf("fetch customer failed: %w", err)
 	}
 
-	cardList, err := s.omise.ListCards(ctx, customerID)
-	if err != nil {
+	// Fetch cards
+	cards := &omise.CardList{}
+	if err := s.client.Do(cards, &operations.ListCards{CustomerID: customerID}); err != nil {
 		return nil, fmt.Errorf("fetch cards failed: %w", err)
 	}
 
-	items := make([]CardItem, 0, len(cardList.Data))
-	for _, card := range cardList.Data {
+	items := make([]CardItem, 0, len(cards.Data))
+	for _, card := range cards.Data {
 		items = append(items, CardItem{
 			ID:              card.ID,
 			LastDigits:      card.LastDigits,
 			Brand:           card.Brand,
-			ExpirationMonth: card.ExpirationMonth,
+			ExpirationMonth: int(card.ExpirationMonth),
 			ExpirationYear:  card.ExpirationYear,
 			Name:            card.Name,
 			IsDefault:       card.ID == customer.DefaultCard,
@@ -88,14 +91,14 @@ func (s *CardService) AddCard(ctx context.Context, token string) (string, error)
 		return "", fmt.Errorf("no customer found — complete a CIT charge first")
 	}
 
-	log.Printf("Attaching new card to customer %s...", customerID)
-
-	customer, err := s.omise.AttachCard(ctx, customerID, token)
-	if err != nil {
+	customer := &omise.Customer{}
+	if err := s.client.Do(customer, &operations.UpdateCustomer{
+		CustomerID: customerID,
+		Card:       token,
+	}); err != nil {
 		return "", fmt.Errorf("attach card failed: %w", err)
 	}
 
-	log.Printf("Card attached. Default card: %s", customer.DefaultCard)
 	return customer.DefaultCard, nil
 }
 
@@ -106,26 +109,22 @@ func (s *CardService) DeleteCard(ctx context.Context, cardID string) (*CardDelet
 		return nil, fmt.Errorf("no customer found")
 	}
 
-	log.Printf("Deleting card %s from customer %s...", cardID, customerID)
-
-	resp, err := s.omise.DeleteCard(ctx, customerID, cardID)
-	if err != nil {
+	del := &omise.Deletion{}
+	if err := s.client.Do(del, &operations.DestroyCard{
+		CustomerID: customerID,
+		CardID:     cardID,
+	}); err != nil {
 		return nil, fmt.Errorf("delete card failed: %w", err)
 	}
 
 	// Check new default after deletion
-	customer, _ := s.omise.GetCustomer(ctx, customerID)
-	newDefault := ""
-	if customer != nil {
-		newDefault = customer.DefaultCard
-	}
-
-	log.Printf("Card deleted. New default card: %s", newDefault)
+	customer := &omise.Customer{}
+	s.client.Do(customer, &operations.RetrieveCustomer{CustomerID: customerID})
 
 	return &CardDeleteResult{
-		Deleted:        resp.Deleted,
-		ID:             resp.ID,
-		NewDefaultCard: newDefault,
+		Deleted:        del.Deleted,
+		ID:             del.ID,
+		NewDefaultCard: customer.DefaultCard,
 	}, nil
 }
 
@@ -136,13 +135,13 @@ func (s *CardService) SetDefaultCard(ctx context.Context, cardID string) (string
 		return "", fmt.Errorf("no customer found")
 	}
 
-	log.Printf("Setting default card to %s for customer %s...", cardID, customerID)
-
-	customer, err := s.omise.SetDefaultCard(ctx, customerID, cardID)
-	if err != nil {
+	customer := &omise.Customer{}
+	if err := s.client.Do(customer, &operations.UpdateCustomer{
+		CustomerID:  customerID,
+		DefaultCard: cardID,
+	}); err != nil {
 		return "", fmt.Errorf("set default card failed: %w", err)
 	}
 
-	log.Printf("Default card set to: %s", customer.DefaultCard)
 	return customer.DefaultCard, nil
 }

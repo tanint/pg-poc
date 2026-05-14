@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"log"
 
-	"omise-poc/omise"
+	"github.com/omise/omise-go"
+	"github.com/omise/omise-go/operations"
+
 	"omise-poc/store"
 )
 
@@ -35,46 +37,50 @@ type ChargeAfterRefund struct {
 
 // RefundService handles refund business logic.
 type RefundService struct {
-	omise *omise.Client
-	store *store.Store
+	client *omise.Client
+	store  *store.Store
 }
 
 func NewRefundService(client *omise.Client, st *store.Store) *RefundService {
-	return &RefundService{omise: client, store: st}
+	return &RefundService{client: client, store: st}
 }
 
 // CreateRefund creates a full or partial refund. Empty amount = full refund.
 func (s *RefundService) CreateRefund(ctx context.Context, chargeID, amount string) (*RefundResult, error) {
-	log.Printf("Creating refund: charge=%s, amount=%s (empty=full)", chargeID, amount)
-
-	refund, err := s.omise.CreateRefund(ctx, chargeID, amount)
-	if err != nil {
-		return nil, fmt.Errorf("create refund failed: %w", err)
+	createRefund := &operations.CreateRefund{
+		ChargeID: chargeID,
+	}
+	if amount != "" {
+		createRefund.Amount = parseInt64(amount)
 	}
 
-	log.Printf("Refund created: %s (status=%s, voided=%v)", refund.ID, refund.Status, refund.Voided)
+	refund := &omise.Refund{}
+	if err := s.client.Do(refund, createRefund); err != nil {
+		return nil, fmt.Errorf("create refund failed: %w", err)
+	}
 
 	result := &RefundResult{
 		Refund: &RefundInfo{
 			ID:       refund.ID,
-			Amount:   refund.Amount,
-			Status:   refund.Status,
+			Amount:   float64(refund.Amount),
+			Status:   string(refund.Status),
 			Voided:   refund.Voided,
-			Currency: refund.Currency,
+			Currency: string(refund.Currency),
 		},
 	}
 
 	// Fetch updated charge state
-	charge, err := s.omise.GetCharge(ctx, chargeID)
-	if err != nil {
+	charge := &omise.Charge{}
+	if err := s.client.Do(charge, &operations.RetrieveCharge{ChargeID: chargeID}); err != nil {
 		log.Printf("Warning: could not fetch charge after refund: %v", err)
 	} else {
+		refundable := charge.RefundedAmount < charge.Amount
 		result.Charge = &ChargeAfterRefund{
 			ID:             charge.ID,
-			Amount:         charge.Amount,
-			RefundedAmount: charge.RefundedAmount,
-			Refundable:     charge.Refundable,
-			Status:         charge.Status,
+			Amount:         float64(charge.Amount),
+			RefundedAmount: float64(charge.RefundedAmount),
+			Refundable:     refundable,
+			Status:         string(charge.Status),
 		}
 	}
 

@@ -2,9 +2,10 @@ package handler
 
 import (
 	"net/http"
+	"omise-poc/service"
 )
 
-// handleCharge creates a customer (if needed) and a CIT charge.
+// handleCharge creates a CIT charge using either a new token or a saved card.
 func (h *Handler) handleCharge(w http.ResponseWriter, r *http.Request) {
 	token := r.FormValue("token")
 	cardID := r.FormValue("card_id")
@@ -19,7 +20,15 @@ func (h *Handler) handleCharge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := h.Services.Charge.CreateCITCharge(r.Context(), token, cardID, amount)
+	var result *service.ChargeResult
+	var err error
+
+	if token != "" {
+		result, err = h.Services.Charge.ChargeWithToken(r.Context(), token, amount)
+	} else {
+		result, err = h.Services.Charge.ChargeWithCard(r.Context(), cardID, amount)
+	}
+
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
