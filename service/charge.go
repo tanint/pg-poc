@@ -53,14 +53,14 @@ func NewChargeService(cfg config.Config, client *omise.Client, st *store.Store) 
 }
 
 // ChargeWithToken creates a CIT charge using a new card token.
-// Creates/reuses customer, attaches the card, then charges.
+// Creates/reuses customer, attaches the card, then charges that specific card.
 func (s *ChargeService) ChargeWithToken(ctx context.Context, token, amount string) (*ChargeResult, error) {
-	customerID, err := s.ensureCustomerWithCard(token)
+	customerID, cardID, err := s.ensureCustomerWithCard(token)
 	if err != nil {
 		return nil, err
 	}
 
-	return s.createCITCharge(customerID, "", amount)
+	return s.createCITCharge(customerID, cardID, amount)
 }
 
 // ChargeWithCard creates a CIT charge using an existing saved card.
@@ -151,27 +151,31 @@ func (s *ChargeService) createCITCharge(customerID, cardID, amount string) (*Cha
 	}, nil
 }
 
-func (s *ChargeService) ensureCustomerWithCard(token string) (string, error) {
+func (s *ChargeService) ensureCustomerWithCard(token string) (string, string, error) {
 	customerID := s.store.GetCustomerID()
 
 	if customerID == "" {
 		customer := &omise.Customer{}
 		if err := s.client.Do(customer, &operations.CreateCustomer{Card: token}); err != nil {
-			return "", fmt.Errorf("create customer failed: %w", err)
+			return "", "", fmt.Errorf("create customer failed: %w", err)
 		}
 		customerID = customer.ID
 		if err := s.store.SetCustomerID(customerID); err != nil {
-			return "", fmt.Errorf("save customer ID failed: %w", err)
+			return "", "", fmt.Errorf("save customer ID failed: %w", err)
 		}
-	} else {
-		customer := &omise.Customer{}
-		if err := s.client.Do(customer, &operations.UpdateCustomer{
-			CustomerID: customerID,
-			Card:       token,
-		}); err != nil {
-			return "", fmt.Errorf("attach card failed: %w", err)
-		}
+		// First card becomes default
+		return customerID, customer.DefaultCard, nil
 	}
 
-	return customerID, nil
+	// Attach card to existing customer
+	customer := &omise.Customer{}
+	if err := s.client.Do(customer, &operations.UpdateCustomer{
+		CustomerID: customerID,
+		Card:       token,
+	}); err != nil {
+		return "", "", fmt.Errorf("attach card failed: %w", err)
+	}
+
+	// The newly attached card becomes the default
+	return customerID, customer.DefaultCard, nil
 }
