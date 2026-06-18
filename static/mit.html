@@ -16,6 +16,12 @@
 
     <form id="mit-form">
         <div class="form-group">
+            <label for="card-select">Select Card</label>
+            <div id="card-select-container">
+                <p style="color:#666;">Loading cards...</p>
+            </div>
+        </div>
+        <div class="form-group">
             <label for="amount">Amount (THB)</label>
             <input type="number" id="amount" step="0.01" min="20" value="2300.00" required>
         </div>
@@ -26,7 +32,7 @@
             <button type="button" onclick="setAmt(5000)">5,000</button>
             <button type="button" onclick="setAmt(10000)">10,000</button>
         </div>
-        <button type="submit" class="btn btn-primary" id="charge-btn">Charge Default Card (MIT)</button>
+        <button type="submit" class="btn btn-primary" id="charge-btn">Charge Selected Card (MIT)</button>
     </form>
 
     <div id="result" class="status" style="display:none;"></div>
@@ -51,7 +57,50 @@
     <script>
         renderNav('mit');
 
+        let selectedCardId = '';
+
         function setAmt(v) { document.getElementById('amount').value = v.toFixed(2); }
+
+        async function loadCards() {
+            const container = document.getElementById('card-select-container');
+            try {
+                const resp = await fetch('/api/cards');
+                const data = await resp.json();
+
+                if (data.error || !data.cards || data.cards.length === 0) {
+                    container.innerHTML = '<p style="color:#999;">No saved cards. <a href="/cards">Add a card first</a>.</p>';
+                    document.getElementById('charge-btn').disabled = true;
+                    return;
+                }
+
+                let html = '';
+                for (const card of data.cards) {
+                    const checked = card.is_default ? 'checked' : '';
+                    if (card.is_default) selectedCardId = card.id;
+                    html += `
+                        <label class="card-radio ${card.is_default ? 'card-radio-selected' : ''}">
+                            <input type="radio" name="card" value="${card.id}" ${checked}>
+                            <span class="card-radio-info">
+                                <strong>${card.brand}</strong> •••• ${card.last_digits}
+                                ${card.is_default ? '<span class="card-badge">Default</span>' : ''}
+                                <br><small style="color:#666">Expires ${card.expiration_month}/${card.expiration_year} — ${card.name || ''}</small>
+                            </span>
+                        </label>`;
+                }
+                container.innerHTML = html;
+
+                // Attach change listeners
+                container.querySelectorAll('input[name="card"]').forEach(radio => {
+                    radio.addEventListener('change', (e) => {
+                        selectedCardId = e.target.value;
+                        container.querySelectorAll('.card-radio').forEach(el => el.classList.remove('card-radio-selected'));
+                        e.target.closest('.card-radio').classList.add('card-radio-selected');
+                    });
+                });
+            } catch (err) {
+                container.innerHTML = `<p style="color:red;">Error loading cards: ${err.message}</p>`;
+            }
+        }
 
         // Check prerequisites
         loadState().then(state => {
@@ -61,6 +110,7 @@
                 prereq.innerHTML = '⚠️ No customer. <a href="/">Complete a CIT charge first</a>.';
                 document.getElementById('charge-btn').disabled = true;
             } else {
+                loadCards();
                 const hasCIT = state.charges?.some(c => c.type === 'CIT' && c.status === 'successful');
                 if (!hasCIT) {
                     prereq.style.display = 'block';
@@ -77,6 +127,14 @@
             btn.disabled = true;
             nextDiv.style.display = 'none';
 
+            if (!selectedCardId) {
+                resultDiv.style.display = 'block';
+                resultDiv.className = 'status error';
+                resultDiv.innerHTML = 'Please select a card to charge.';
+                btn.disabled = false;
+                return;
+            }
+
             const amount = Math.round(parseFloat(document.getElementById('amount').value) * 100);
             resultDiv.style.display = 'block';
             resultDiv.className = 'status info';
@@ -86,7 +144,7 @@
                 const resp = await fetch('/api/mit', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                    body: `amount=${amount}`,
+                    body: `amount=${amount}&card=${selectedCardId}`,
                 });
                 const data = await resp.json();
                 document.getElementById('raw').textContent = JSON.stringify(data, null, 2);

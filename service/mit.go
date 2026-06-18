@@ -33,8 +33,8 @@ func NewMITService(client *omise.Client, st *store.Store) *MITService {
 	return &MITService{client: client, store: st}
 }
 
-// CreateMITCharge charges the default card with standing_order recurring reason.
-func (s *MITService) CreateMITCharge(ctx context.Context, amount string) (*MITResult, error) {
+// CreateMITCharge charges the specified (or default) card with standing_order recurring reason.
+func (s *MITService) CreateMITCharge(ctx context.Context, amount string, cardID string) (*MITResult, error) {
 	customerID := s.store.GetCustomerID()
 	if customerID == "" {
 		return nil, fmt.Errorf("no customer found — complete a CIT charge first")
@@ -50,6 +50,9 @@ func (s *MITService) CreateMITCharge(ctx context.Context, amount string) (*MITRe
 		TransactionIndicator: omise.MIT,
 		RecurringReason:      omise.StandingOrder,
 		FirstCharge:          firstChargeID,
+	}
+	if cardID != "" {
+		createCharge.Card = cardID
 	}
 
 	charge := &omise.Charge{}

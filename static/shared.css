@@ -95,5 +95,12 @@ code { background: #e9ecef; padding: 2px 4px; border-radius: 2px; font-size: 13p
 /* Section divider */
 .section { margin-top: 30px; padding-top: 20px; border-top: 1px solid #eee; }
 
+/* Card radio selector */
+.card-radio { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border: 1px solid #ddd; border-radius: 4px; margin-bottom: 6px; cursor: pointer; transition: border-color 0.15s, background 0.15s; }
+.card-radio:hover { border-color: #0066cc; background: #f8fbff; }
+.card-radio-selected { border-color: #0066cc; background: #f0f7ff; }
+.card-radio input[type="radio"] { margin: 0; accent-color: #0066cc; }
+.card-radio-info { font-size: 14px; line-height: 1.4; }
+
 /* Empty state */
 .empty { padding: 25px; text-align: center; color: #666; background: #f8f9fa; border-radius: 4px; }
