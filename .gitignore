@@ -3,3 +3,6 @@
 
 state.json
 webhooks.json
+
+.playwright
+node_modules
