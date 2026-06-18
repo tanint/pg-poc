@@ -37,9 +37,9 @@ func New(cfg config.Config, services *Services, st *store.Store) *Handler {
 
 // RegisterRoutes sets up all HTTP routes using Go 1.22+ method patterns.
 func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
-	// Static files
-	fs := http.FileServer(http.Dir("static"))
-	mux.Handle("GET /static/", http.StripPrefix("/static/", fs))
+	// Static files with no-cache headers
+	staticFS := http.FileServer(http.Dir("static"))
+	mux.Handle("GET /static/", noCacheMiddleware(http.StripPrefix("/static/", staticFS)))
 
 	// Page routes
 	mux.HandleFunc("GET /{$}", serveFile("static/checkout.html"))
@@ -97,4 +97,14 @@ func writeJSON(w http.ResponseWriter, status int, data interface{}) {
 
 func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+// noCacheMiddleware sets headers to prevent browser caching of static files.
+func noCacheMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
+		w.Header().Set("Pragma", "no-cache")
+		w.Header().Set("Expires", "0")
+		next.ServeHTTP(w, r)
+	})
 }
