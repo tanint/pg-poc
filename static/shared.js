@@ -22,6 +22,7 @@ function renderNav(currentPage) {
             { id: 'mit', path: '/mit', label: 'MIT', step: 3, enabled: hasCIT, done: hasMIT },
             { id: 'refund', path: '/refund', label: 'Refund', step: 4, enabled: hasCharges, done: false },
             { id: 'webhooks', path: '/webhooks', label: 'Webhooks', step: 5, enabled: true, done: false },
+            { id: 'customers', path: '/customers', label: 'Customers', step: 6, enabled: hasCustomer, done: false },
         ];
 
         let navHTML = '';

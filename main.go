@@ -36,10 +36,11 @@ func main() {
 
 	// Initialize services
 	services := &handler.Services{
-		Charge: service.NewChargeService(cfg, client, st),
-		MIT:    service.NewMITService(client, st),
-		Refund: service.NewRefundService(client, st),
-		Cards:  service.NewCardService(client, st),
+		Charge:   service.NewChargeService(cfg, client, st),
+		MIT:      service.NewMITService(client, st),
+		Refund:   service.NewRefundService(client, st),
+		Cards:    service.NewCardService(client, st),
+		Customer: service.NewCustomerService(client, st),
 	}
 
 	// Set up HTTP handlers

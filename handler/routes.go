@@ -11,10 +11,11 @@ import (
 
 // Services groups all service-layer dependencies.
 type Services struct {
-	Charge *service.ChargeService
-	MIT    *service.MITService
-	Refund *service.RefundService
-	Cards  *service.CardService
+	Charge   *service.ChargeService
+	MIT      *service.MITService
+	Refund   *service.RefundService
+	Cards    *service.CardService
+	Customer *service.CustomerService
 }
 
 // Handler holds dependencies for HTTP handlers.
@@ -46,6 +47,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /mit", serveFile("static/mit.html"))
 	mux.HandleFunc("GET /refund", serveFile("static/refund.html"))
 	mux.HandleFunc("GET /webhooks", serveFile("static/webhooks.html"))
+	mux.HandleFunc("GET /customers", serveFile("static/customers.html"))
 	mux.HandleFunc("GET /result", serveFile("static/result.html"))
 
 	// API routes
@@ -62,6 +64,9 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /api/cards/{cardID}/default", h.handleSetDefaultCard)
 	mux.HandleFunc("POST /api/webhook", h.handleWebhook)
 	mux.HandleFunc("GET /api/webhook/events", h.handleWebhookEvents)
+	mux.HandleFunc("GET /api/customers", h.handleListCustomers)
+	mux.HandleFunc("GET /api/customers/{customerID}", h.handleGetCustomer)
+	mux.HandleFunc("PATCH /api/customers/{customerID}", h.handleUpdateCustomer)
 }
 
 // handleConfig returns the public key for Omise.js (never expose secret key).

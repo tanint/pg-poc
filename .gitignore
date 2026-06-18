@@ -5,4 +5,5 @@ state.json
 webhooks.json
 
 .playwright
+.playwright-cli
 node_modules

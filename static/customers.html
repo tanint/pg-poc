@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Omise POC - Customers</title>
+    <link rel="stylesheet" href="/static/shared.css">
+    <style>
+        .customer-item {
+            padding: 12px 15px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            margin-bottom: 8px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            transition: border-color 0.15s;
+        }
+        .customer-item:hover { border-color: #0066cc; }
+        .customer-item.current { border-color: #28a745; background: #f0fff0; }
+        .customer-info { flex: 1; }
+        .customer-id { font-family: monospace; font-size: 12px; color: #666; }
+        .customer-email { font-weight: 500; margin-top: 2px; }
+        .customer-desc { font-size: 13px; color: #555; margin-top: 2px; }
+
+        .edit-panel { margin-top: 20px; padding: 20px; border: 1px solid #0066cc; border-radius: 6px; background: #f8fbff; }
+        .edit-panel h3 { margin-top: 0; color: #0066cc; }
+
+        .metadata-row { display: flex; gap: 8px; margin-bottom: 6px; align-items: center; }
+        .metadata-row input { max-width: 200px; }
+        .metadata-row .btn-sm { flex-shrink: 0; }
+
+        .card-list-compact { margin-top: 10px; }
+        .card-compact { display: inline-block; background: #e9ecef; padding: 4px 10px; border-radius: 4px; font-size: 12px; margin: 2px 4px 2px 0; }
+        .card-compact.default { background: #d4edda; border: 1px solid #28a745; }
+    </style>
+</head>
+<body>
+    <nav id="nav" class="nav"></nav>
+    <div id="state-bar" class="state-bar"></div>
+
+    <h1>⑥ Customers</h1>
+
+    <div id="customer-list"><p>Loading customers...</p></div>
+    <div id="customer-status" class="status" style="display:none;"></div>
+
+    <div id="edit-panel" class="edit-panel" style="display:none;">
+        <h3>Edit Customer: <code id="edit-customer-id"></code></h3>
+        <form id="edit-form">
+            <div class="form-group">
+                <label for="edit-email">Email</label>
+                <input type="email" id="edit-email" placeholder="customer@example.com">
+            </div>
+            <div class="form-group">
+                <label for="edit-description">Description</label>
+                <input type="text" id="edit-description" placeholder="Customer description">
+            </div>
+            <div class="form-group">
+                <label>Metadata (key-value pairs)</label>
+                <div id="metadata-container"></div>
+                <button type="button" class="btn btn-sm btn-secondary" onclick="addMetadataRow()">+ Add Field</button>
+            </div>
+            <div class="form-group">
+                <label>Cards</label>
+                <div id="edit-cards" class="card-list-compact"><em>Loading...</em></div>
+            </div>
+            <div style="display:flex; gap:10px; margin-top:15px;">
+                <button type="submit" class="btn btn-primary" id="save-btn">Save Changes</button>
+                <button type="button" class="btn btn-secondary" onclick="closeEdit()">Cancel</button>
+            </div>
+        </form>
+        <div id="edit-status" class="status" style="display:none; margin-top:10px;"></div>
+        <h4 style="margin-top:15px;">Raw Response</h4>
+        <pre id="edit-response" style="display:none;"></pre>
+    </div>
+
+    <div class="note">
+        <h4>Customer API Features</h4>
+        <ul>
+            <li>List all customers on account</li>
+            <li>Edit customer email, description, and metadata</li>
+            <li>View attached cards per customer</li>
+            <li>API: <code>PATCH /customers/{id}</code></li>
+        </ul>
+    </div>
+
+    <script src="/static/shared.js"></script>
+    <script>
+        renderNav('customers');
+        let editingCustomerId = '';
+
+        async function loadCustomers() {
+            const listDiv = document.getElementById('customer-list');
+            try {
+                const resp = await fetch('/api/customers');
+                const data = await resp.json();
+
+                if (data.error) {
+                    listDiv.innerHTML = `<div class="empty">${data.error}</div>`;
+                    return;
+                }
+                if (!data || data.length === 0) {
+                    listDiv.innerHTML = '<div class="empty">No customers found.<br><a href="/">→ Make a CIT payment first to create a customer.</a></div>';
+                    return;
+                }
+
+                // Get current customer from state
+                const stateResp = await fetch('/api/state');
+                const state = await stateResp.json();
+                const currentCustomerId = state.customer_id;
+
+                let html = '';
+                for (const cust of data) {
+                    const isCurrent = cust.id === currentCustomerId;
+                    html += `
+                        <div class="customer-item ${isCurrent ? 'current' : ''}">
+                            <div class="customer-info">
+                                <div class="customer-id">${cust.id} ${isCurrent ? '<span class="card-badge">Current</span>' : ''}</div>
+                                <div class="customer-email">${cust.email || '<em style="color:#999">No email</em>'}</div>
+                                <div class="customer-desc">${cust.description || '<em style="color:#999">No description</em>'}</div>
+                                <div style="font-size:11px; color:#888; margin-top:2px;">Created: ${cust.created_at}</div>
+                            </div>
+                            <div>
+                                <button class="btn btn-sm btn-primary" onclick="editCustomer('${cust.id}')">Edit</button>
+                            </div>
+                        </div>`;
+                }
+                listDiv.innerHTML = html;
+            } catch (err) {
+                listDiv.innerHTML = `<div class="empty">Error: ${err.message}</div>`;
+            }
+        }
+
+        async function editCustomer(customerId) {
+            editingCustomerId = customerId;
+            const panel = document.getElementById('edit-panel');
+            const statusEl = document.getElementById('edit-status');
+            const responseEl = document.getElementById('edit-response');
+            statusEl.style.display = 'none';
+            responseEl.style.display = 'none';
+            panel.style.display = 'block';
+            document.getElementById('edit-customer-id').textContent = customerId;
+
+            try {
+                const resp = await fetch(`/api/customers/${customerId}`);
+                const data = await resp.json();
+                if (data.error) {
+                    statusEl.style.display = 'block';
+                    statusEl.className = 'status error';
+                    statusEl.textContent = data.error;
+                    return;
+                }
+
+                document.getElementById('edit-email').value = data.email || '';
+                document.getElementById('edit-description').value = data.description || '';
+
+                // Render metadata
+                const container = document.getElementById('metadata-container');
+                container.innerHTML = '';
+                if (data.metadata && Object.keys(data.metadata).length > 0) {
+                    for (const [key, val] of Object.entries(data.metadata)) {
+                        addMetadataRow(key, String(val));
+                    }
+                }
+
+                // Render cards
+                const cardsDiv = document.getElementById('edit-cards');
+                if (data.cards && data.cards.length > 0) {
+                    cardsDiv.innerHTML = data.cards.map(c =>
+                        `<span class="card-compact ${c.is_default ? 'default' : ''}">${c.brand} •••• ${c.last_digits} ${c.is_default ? '(default)' : ''}</span>`
+                    ).join('');
+                } else {
+                    cardsDiv.innerHTML = '<em style="color:#999">No cards</em>';
+                }
+
+                panel.scrollIntoView({ behavior: 'smooth' });
+            } catch (err) {
+                statusEl.style.display = 'block';
+                statusEl.className = 'status error';
+                statusEl.textContent = 'Failed to load customer: ' + err.message;
+            }
+        }
+
+        function addMetadataRow(key = '', value = '') {
+            const container = document.getElementById('metadata-container');
+            const row = document.createElement('div');
+            row.className = 'metadata-row';
+            row.innerHTML = `
+                <input type="text" placeholder="Key" value="${escapeHtml(key)}" class="meta-key">
+                <input type="text" placeholder="Value" value="${escapeHtml(value)}" class="meta-val">
+                <button type="button" class="btn btn-sm btn-danger" onclick="this.parentElement.remove()">✕</button>
+            `;
+            container.appendChild(row);
+        }
+
+        function escapeHtml(str) {
+            return str.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+        }
+
+        function closeEdit() {
+            document.getElementById('edit-panel').style.display = 'none';
+            editingCustomerId = '';
+        }
+
+        function collectMetadata() {
+            const rows = document.querySelectorAll('#metadata-container .metadata-row');
+            const metadata = {};
+            rows.forEach(row => {
+                const key = row.querySelector('.meta-key').value.trim();
+                const val = row.querySelector('.meta-val').value.trim();
+                if (key) metadata[key] = val;
+            });
+            return Object.keys(metadata).length > 0 ? metadata : null;
+        }
+
+        document.getElementById('edit-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const btn = document.getElementById('save-btn');
+            const statusEl = document.getElementById('edit-status');
+            const responseEl = document.getElementById('edit-response');
+            btn.disabled = true;
+            statusEl.style.display = 'block';
+            statusEl.className = 'status info';
+            statusEl.textContent = 'Saving...';
+
+            const body = {
+                email: document.getElementById('edit-email').value,
+                description: document.getElementById('edit-description').value,
+                metadata: collectMetadata(),
+            };
+
+            try {
+                const resp = await fetch(`/api/customers/${editingCustomerId}`, {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(body),
+                });
+                const data = await resp.json();
+
+                responseEl.style.display = 'block';
+                responseEl.textContent = JSON.stringify(data, null, 2);
+
+                if (data.error) {
+                    statusEl.className = 'status error';
+                    statusEl.textContent = data.error;
+                } else {
+                    statusEl.className = 'status success';
+                    statusEl.textContent = 'Customer updated successfully!';
+                    loadCustomers();
+                }
+            } catch (err) {
+                statusEl.className = 'status error';
+                statusEl.textContent = 'Request failed: ' + err.message;
+            }
+            btn.disabled = false;
+        });
+
+        loadCustomers();
+    </script>
+</body>
+</html>
